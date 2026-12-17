@@ -378,6 +378,10 @@
           "type": "string",
           "maxLength": 500
         },
+        "photoIds": {
+          "type": "array",
+          "description": "Up to 3 document IDs referencing /inspectionPhotos/{photoId} for on-demand evidence photo retrieval."
+        },
         "acknowledgedBy": {
           "type": "string",
           "maxLength": 120
@@ -427,6 +431,71 @@
         "acknowledgedStatus",
         "createdAt",
         "updatedAt"
+      ]
+    },
+    "InspectionPhoto": {
+      "title": "InspectionPhoto",
+      "description": "Compressed JPEG/PNG/WebP evidence photo linked to an InspectionRecord, stored in a dedicated collection for on-demand retrieval.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "hospitalId": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "inspectionId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "generatorId": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fileName": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "caption": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "mimeType": {
+          "type": "string",
+          "enum": ["image/jpeg", "image/png", "image/webp"]
+        },
+        "dataUrl": {
+          "type": "string",
+          "maxLength": 300000,
+          "pattern": "^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$"
+        },
+        "uploadedByUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "hospitalId",
+        "inspectionId",
+        "generatorId",
+        "fileName",
+        "caption",
+        "mimeType",
+        "dataUrl",
+        "uploadedByUid",
+        "createdAt"
       ]
     },
     "RefillLog": {
@@ -587,7 +656,11 @@
     },
     "/inspections/{inspectionId}": {
       "schema": { "$ref": "#/entities/InspectionRecord" },
-      "description": "Immutable daily/weekly 3-part inspection logs submitted by hospital engineering staff."
+      "description": "Immutable daily/weekly 4-part inspection logs submitted by hospital engineering staff."
+    },
+    "/inspectionPhotos/{photoId}": {
+      "schema": { "$ref": "#/entities/InspectionPhoto" },
+      "description": "Compressed evidence photos attached to inspection records, fetched on demand by photo ID."
     },
     "/refillLogs/{refillId}": {
       "schema": { "$ref": "#/entities/RefillLog" },

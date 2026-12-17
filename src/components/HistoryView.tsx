@@ -1,7 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   CalendarDays,
+  Camera,
   CheckCircle2,
   ChevronDown,
   ChevronLeft,
@@ -11,7 +12,9 @@ import {
   Download,
   ExternalLink,
   FileCheck2,
+  Images,
   List,
+  Loader2,
   Minus,
   Server,
 } from 'lucide-react';
@@ -19,7 +22,7 @@ import {
   FUEL_STATUS_META,
   MACHINE_STATUS_LABELS,
 } from '../data/surinGenerators';
-import { Generator, InspectionRecord } from '../types/generator';
+import { Generator, InspectionPhoto, InspectionRecord } from '../types/generator';
 import {
   buildRecentWeeks,
   extractAvailableWeeks,
@@ -29,19 +32,22 @@ import {
   sortInspectionsNewestFirst,
   WeekBucket,
 } from '../utils/weeklyHistory';
+import { PhotoLightboxModal } from './PhotoLightboxModal';
 
 interface HistoryViewProps {
   generators: Generator[];
   inspections: InspectionRecord[];
+  photoCache: Record<string, InspectionPhoto>;
   defaultSupervisorName: string;
   canAcknowledge: boolean;
   canInspect: boolean;
   actionBusy: boolean;
+  onLoadPhotos: (photoIds: string[]) => Promise<InspectionPhoto[]>;
   onAcknowledge: (inspectionId: string, supervisorName: string) => Promise<boolean>;
   onStartNewInspection: (generatorId?: string) => void;
 }
 
-type HistoryTab = 'weekly_matrix' | 'per_unit_weekly' | 'all_list';
+type HistoryTab = 'weekly_matrix' | 'per_unit_weekly' | 'photo_gallery' | 'all_list';
 
 const FREQUENCY_LABELS = {
   daily: 'ตรวจประจำวัน',
@@ -84,8 +90,11 @@ function downloadWeeklyCsv(filename: string, headers: string[], rows: (string | 
 
 interface InspectionRecordRowProps {
   rec: InspectionRecord;
+  photoCache: Record<string, InspectionPhoto>;
   isExpanded: boolean;
   onToggleExpand: () => void;
+  onLoadPhotos: (photoIds: string[]) => Promise<InspectionPhoto[]>;
+  onOpenLightbox: (record: InspectionRecord, startIndex?: number) => void;
   canAcknowledge: boolean;
   actionBusy: boolean;
   supervisorInput: string;
@@ -95,8 +104,11 @@ interface InspectionRecordRowProps {
 
 const InspectionRecordRow: React.FC<InspectionRecordRowProps> = ({
   rec,
+  photoCache,
   isExpanded,
   onToggleExpand,
+  onLoadPhotos,
+  onOpenLightbox,
   canAcknowledge,
   actionBusy,
   supervisorInput,
@@ -104,6 +116,28 @@ const InspectionRecordRow: React.FC<InspectionRecordRowProps> = ({
   compactHeader = false,
 }) => {
   const meta = FUEL_STATUS_META[rec.fuelStatus];
+  const photoIds = rec.photoIds || [];
+  const photoCount = photoIds.length;
+  const [loadingThumbs, setLoadingThumbs] = useState(false);
+
+  // Lazy-load thumbnails when user expands this row
+  useEffect(() => {
+    if (!isExpanded || photoIds.length === 0) return;
+    const missing = photoIds.filter((pid) => !photoCache[pid]);
+    if (missing.length === 0) return;
+    let active = true;
+    setLoadingThumbs(true);
+    void onLoadPhotos(missing).finally(() => {
+      if (active) setLoadingThumbs(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, [isExpanded, photoIds, photoCache, onLoadPhotos]);
+
+  const loadedPhotos = photoIds
+    .map((pid) => photoCache[pid])
+    .filter((p): p is InspectionPhoto => Boolean(p));
 
   return (
     <div className="bg-white dark:bg-slate-900">
@@ -179,7 +213,28 @@ const InspectionRecordRow: React.FC<InspectionRecordRowProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-3 shrink-0">
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          {photoCount > 0 && (
+            <button
+              type="button"
+              onClick={() => onOpenLightbox(rec, 0)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-accent bg-accent-soft border border-slate-200 dark:border-slate-700 rounded-lg hover:opacity-90 whitespace-nowrap"
+            >
+              <Camera className="w-3.5 h-3.5" />
+              ดูรูปภาพ ({photoCount})
+            </button>
+          )}
+          {photoCount === 0 && rec.photoUrl && (
+            <a
+              href={rec.photoUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-accent bg-accent-soft border border-slate-200 dark:border-slate-700 rounded-lg hover:opacity-90 whitespace-nowrap"
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+              เปิดลิงก์รูป
+            </a>
+          )}
           {canAcknowledge && rec.acknowledgedStatus === 'pending' && (
             <button
               type="button"
@@ -431,9 +486,9 @@ const InspectionRecordRow: React.FC<InspectionRecordRowProps> = ({
 
           <div className="space-y-2">
             <h4 className="font-semibold text-slate-900 dark:text-slate-100">
-              ส่วนที่ 4: สรุปผลและหลักฐาน
+              ส่วนที่ 4: สรุปผลและรูปภาพหลักฐาน
             </h4>
-            <div className="space-y-1.5 text-slate-600 dark:text-slate-400">
+            <div className="space-y-2 text-slate-600 dark:text-slate-400">
               <div>
                 ปัญหาที่พบ:{' '}
                 <span className="text-slate-900 dark:text-slate-100">
@@ -446,9 +501,42 @@ const InspectionRecordRow: React.FC<InspectionRecordRowProps> = ({
                   {rec.correctiveAction || '—'}
                 </span>
               </div>
+
+              {photoCount > 0 && (
+                <div className="pt-1 space-y-1.5">
+                  <div className="text-[11px] font-medium text-slate-700 dark:text-slate-300">
+                    รูปถ่ายแนบ ({photoCount} รูป · คลิกเพื่อขยายดู)
+                  </div>
+                  {loadingThumbs && loadedPhotos.length === 0 ? (
+                    <div className="inline-flex items-center gap-1.5 text-slate-500">
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>กำลังโหลดรูปภาพ...</span>
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap gap-2">
+                      {loadedPhotos.map((ph, idx) => (
+                        <button
+                          key={ph.id}
+                          type="button"
+                          onClick={() => onOpenLightbox(rec, idx)}
+                          className="group relative rounded-lg overflow-hidden border border-slate-300 dark:border-slate-600 hover:border-accent transition-all"
+                          title={ph.caption || `ดูรูปภาพที่ ${idx + 1}`}
+                        >
+                          <img
+                            src={ph.dataUrl}
+                            alt={ph.caption || `หลักฐานรูปที่ ${idx + 1}`}
+                            className="h-16 w-20 object-cover group-hover:scale-105 transition-transform"
+                          />
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
               {rec.photoEvidenceNote && (
                 <div>
-                  หลักฐานภาพถ่าย:{' '}
+                  บันทึกหลักฐาน:{' '}
                   <span className="text-slate-900 dark:text-slate-100">
                     {rec.photoEvidenceNote}
                   </span>
@@ -473,19 +561,135 @@ const InspectionRecordRow: React.FC<InspectionRecordRowProps> = ({
   );
 };
 
+interface PhotoGalleryCardProps {
+  record: InspectionRecord;
+  photoCache: Record<string, InspectionPhoto>;
+  onLoadPhotos: (photoIds: string[]) => Promise<InspectionPhoto[]>;
+  onOpenLightbox: (record: InspectionRecord, startIndex?: number) => void;
+}
+
+const PhotoGalleryCard: React.FC<PhotoGalleryCardProps> = ({
+  record,
+  photoCache,
+  onLoadPhotos,
+  onOpenLightbox,
+}) => {
+  const firstPhotoId = record.photoIds?.[0];
+  const firstPhoto = firstPhotoId ? photoCache[firstPhotoId] : undefined;
+  const totalPhotos = record.photoIds?.length || 0;
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (!firstPhotoId || firstPhoto) return;
+    let active = true;
+    setLoading(true);
+    void onLoadPhotos([firstPhotoId]).finally(() => {
+      if (active) setLoading(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, [firstPhotoId, firstPhoto, onLoadPhotos]);
+
+  const fuelMeta = FUEL_STATUS_META[record.fuelStatus];
+
+  return (
+    <article className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden flex flex-col">
+      {totalPhotos > 0 ? (
+        <button
+          type="button"
+          onClick={() => onOpenLightbox(record, 0)}
+          className="relative aspect-[4/3] w-full bg-slate-100 dark:bg-slate-800 overflow-hidden group text-left"
+        >
+          {firstPhoto ? (
+            <img
+              src={firstPhoto.dataUrl}
+              alt={firstPhoto.caption || `${record.generatorName} ${record.inspectionDate}`}
+              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
+            />
+          ) : loading ? (
+            <div className="w-full h-full flex items-center justify-center text-slate-400">
+              <Loader2 className="w-5 h-5 animate-spin" />
+            </div>
+          ) : (
+            <div className="w-full h-full flex items-center justify-center text-slate-400 text-xs">
+              คลิกเพื่อเปิดดูรูปภาพ
+            </div>
+          )}
+          <span className="absolute top-2 right-2 px-2 py-0.5 rounded-md bg-slate-950/75 text-white text-[11px] font-mono-num">
+            {totalPhotos} รูป
+          </span>
+          {record.overallResult === 'abnormal' && (
+            <span className="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-red-600/90 text-white text-[11px] font-medium">
+              พบผิดปกติ
+            </span>
+          )}
+        </button>
+      ) : (
+        <a
+          href={record.photoUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="aspect-[4/3] w-full bg-slate-100 dark:bg-slate-800 flex flex-col items-center justify-center gap-2 text-accent hover:bg-slate-200/70 dark:hover:bg-slate-700/70 transition-colors p-4 text-center"
+        >
+          <ExternalLink className="w-6 h-6" />
+          <span className="text-xs font-medium">เปิดรูปถ่ายจากลิงก์ภายนอก</span>
+        </a>
+      )}
+
+      <div className="p-3.5 space-y-1.5 flex-1 flex flex-col justify-between text-xs">
+        <div className="space-y-1">
+          <div className="font-semibold text-slate-900 dark:text-slate-100 truncate">
+            {record.generatorName} — {record.building}
+          </div>
+          <div className="text-[11px] text-slate-500 dark:text-slate-400 font-mono-num">
+            {formatThaiShortDate(record.inspectionDate)} · {record.inspectionTime} น. · ผู้ตรวจ:{' '}
+            {record.inspectorName}
+          </div>
+          {firstPhoto?.caption && (
+            <div className="text-slate-700 dark:text-slate-300 line-clamp-1">
+              {firstPhoto.caption}
+            </div>
+          )}
+        </div>
+
+        <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2 font-mono-num">
+          <span className={`font-semibold ${fuelMeta.textColor}`}>
+            น้ำมัน {record.fuelPercent.toFixed(1)}%
+          </span>
+          <span className="text-[11px] text-slate-500 dark:text-slate-400">
+            {record.voltageOutputV != null ? `${record.voltageOutputV}V` : ''}
+            {record.voltageOutputV != null && record.batteryVoltageV != null ? ' · ' : ''}
+            {record.batteryVoltageV != null ? `แบต ${record.batteryVoltageV}V` : ''}
+          </span>
+        </div>
+      </div>
+    </article>
+  );
+};
+
 export const HistoryView: React.FC<HistoryViewProps> = ({
   generators,
   inspections,
+  photoCache,
   defaultSupervisorName,
   canAcknowledge,
   canInspect,
   actionBusy,
+  onLoadPhotos,
   onAcknowledge,
   onStartNewInspection,
 }) => {
   const [activeTab, setActiveTab] = useState<HistoryTab>('weekly_matrix');
   const [supervisorInput, setSupervisorInput] = useState<string>(defaultSupervisorName);
   const [expandedId, setExpandedId] = useState<string | null>(null);
+
+  // Lightbox Modal State
+  const [lightboxState, setLightboxState] = useState<{
+    record: InspectionRecord;
+    initialIndex: number;
+    loading: boolean;
+  } | null>(null);
 
   // Weekly Matrix State
   const [matrixWeekSpan, setMatrixWeekSpan] = useState<4 | 8 | 12>(8);
@@ -501,6 +705,11 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
   );
   const [showEmptyWeeksInUnitTab, setShowEmptyWeeksInUnitTab] = useState<boolean>(true);
 
+  // Photo Gallery State
+  const [galleryGeneratorId, setGalleryGeneratorId] = useState<string>('all');
+  const [galleryWeekFilter, setGalleryWeekFilter] = useState<string>('all');
+  const [galleryLimit, setGalleryLimit] = useState<number>(18);
+
   // All List State
   const [selectedGeneratorId, setSelectedGeneratorId] = useState<string>('all');
   const [selectedWeekFilter, setSelectedWeekFilter] = useState<string>('all');
@@ -508,6 +717,23 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
   const [ackFilter, setAckFilter] = useState<'all' | 'pending' | 'acknowledged'>('all');
 
   const currentWeekKey = useMemo(() => getCurrentWeekKey(), []);
+
+  const handleOpenLightbox = (record: InspectionRecord, initialIndex = 0) => {
+    const ids = record.photoIds || [];
+    const missing = ids.filter((pid) => !photoCache[pid]);
+    setLightboxState({
+      record,
+      initialIndex,
+      loading: missing.length > 0,
+    });
+    if (missing.length > 0) {
+      void onLoadPhotos(ids).finally(() => {
+        setLightboxState((prev) =>
+          prev && prev.record.id === record.id ? { ...prev, loading: false } : prev
+        );
+      });
+    }
+  };
 
   // Index inspections by `${generatorId}__${weekKey}`
   const recordsByGenAndWeek = useMemo(() => {
@@ -523,7 +749,6 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
         map.set(key, [rec]);
       }
     }
-    // Sort each bucket newest-first
     for (const [k, list] of map.entries()) {
       map.set(k, sortInspectionsNewestFirst(list));
     }
@@ -539,13 +764,33 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
     return counts;
   }, [inspections]);
 
+  // Records that have attached photos or external photo URL
+  const recordsWithPhotos = useMemo(
+    () =>
+      sortInspectionsNewestFirst(
+        inspections.filter((rec) => (rec.photoIds && rec.photoIds.length > 0) || Boolean(rec.photoUrl))
+      ),
+    [inspections]
+  );
+
+  const filteredPhotoGallery = useMemo(() => {
+    return recordsWithPhotos.filter((rec) => {
+      if (galleryGeneratorId !== 'all' && rec.generatorId !== galleryGeneratorId) return false;
+      if (galleryWeekFilter !== 'all') {
+        const wk = getWeekKeyForIsoDate(rec.inspectionDate);
+        if (wk !== galleryWeekFilter) return false;
+      }
+      return true;
+    });
+  }, [recordsWithPhotos, galleryGeneratorId, galleryWeekFilter]);
+
   // Matrix visible weeks (newest on the left)
   const visibleWeeks = useMemo(
     () => buildRecentWeeks(matrixWeekSpan, weekOffset),
     [matrixWeekSpan, weekOffset]
   );
 
-  // All weeks present in dataset (for dropdown & per-unit timeline)
+  // All weeks present in dataset
   const availableWeeks = useMemo(() => extractAvailableWeeks(inspections), [inspections]);
 
   // Current week summary KPIs
@@ -597,16 +842,13 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
 
   const unitWeeklyTimeline = useMemo(() => {
     if (!activeUnitGenerator) return [];
-    const baseWeeks: WeekBucket[] = showEmptyWeeksInUnitTab
-      ? buildRecentWeeks(8, 0)
-      : [];
+    const baseWeeks: WeekBucket[] = showEmptyWeeksInUnitTab ? buildRecentWeeks(8, 0) : [];
 
     const weekMap = new Map<string, WeekBucket>();
     for (const w of baseWeeks) {
       weekMap.set(w.weekKey, w);
     }
 
-    // Add any historical week that has records for this generator
     for (const w of availableWeeks) {
       const recs = recordsByGenAndWeek.get(`${activeUnitGenerator.id}__${w.weekKey}`) || [];
       if (recs.length > 0 && !weekMap.has(w.weekKey)) {
@@ -667,13 +909,21 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
     setActiveTab('per_unit_weekly');
   };
 
+  const lightboxPhotos = useMemo(() => {
+    if (!lightboxState) return [];
+    const ids = lightboxState.record.photoIds || [];
+    return ids
+      .map((pid) => photoCache[pid])
+      .filter((item): item is InspectionPhoto => Boolean(item));
+  }, [lightboxState, photoCache]);
+
   return (
     <div className="space-y-6">
       {/* Page Header */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-            ติดตามประวัติการตรวจเช็กแยกตามเครื่องกำเนิดไฟฟ้าในแต่ละสัปดาห์ และระบบลงชื่อรับทราบผล
+            ติดตามประวัติการตรวจเช็กแยกตามเครื่องกำเนิดไฟฟ้าในแต่ละสัปดาห์ พร้อมเรียกดูรูปภาพหลักฐาน
           </p>
           <h1 className="text-2xl font-semibold text-slate-900 dark:text-slate-100 tracking-tight mt-1">
             ประวัติการตรวจเช็กรายสัปดาห์ ({inspections.length} รายการ)
@@ -683,7 +933,8 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
           <span>
             สัปดาห์นี้ตรวจครบ:{' '}
             <strong className="font-mono-num text-emerald-700 dark:text-emerald-400">
-              {currentWeekStats.checkedUnits}/{currentWeekStats.total} เครื่อง ({currentWeekStats.percent}%)
+              {currentWeekStats.checkedUnits}/{currentWeekStats.total} เครื่อง (
+              {currentWeekStats.percent}%)
             </strong>
           </span>
           <span className="text-slate-300 dark:text-slate-700">|</span>
@@ -710,6 +961,11 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                 id: 'per_unit_weekly',
                 label: 'แยกรายเครื่องทีละสัปดาห์',
                 icon: Server,
+              },
+              {
+                id: 'photo_gallery',
+                label: `คลังรูปภาพ (${recordsWithPhotos.length})`,
+                icon: Images,
               },
               {
                 id: 'all_list',
@@ -811,11 +1067,15 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
               <div className="flex items-center gap-3 text-[11px] text-slate-500 dark:text-slate-400">
                 <span className="inline-flex items-center gap-1">
                   <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                  ตรวจแล้ว (ปกติ)
+                  ปกติ
                 </span>
                 <span className="inline-flex items-center gap-1">
                   <AlertTriangle className="w-3.5 h-3.5 text-red-600 dark:text-red-400" />
-                  พบผิดปกติ
+                  ผิดปกติ
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <Camera className="w-3.5 h-3.5 text-accent" />
+                  มีรูปถ่าย
                 </span>
                 <span className="inline-flex items-center gap-1">
                   <Minus className="w-3.5 h-3.5 text-slate-400" />
@@ -893,6 +1153,9 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                           selectedCell?.generatorId === gen.id &&
                           selectedCell?.weekKey === week.weekKey;
                         const hasAbnormal = recs.some((r) => r.overallResult === 'abnormal');
+                        const hasPhoto = recs.some(
+                          (r) => (r.photoIds && r.photoIds.length > 0) || Boolean(r.photoUrl)
+                        );
                         const latest = recs[0];
 
                         return (
@@ -938,11 +1201,17 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                                     >
                                       {latest.fuelPercent.toFixed(0)}%
                                     </span>
+                                    {hasPhoto && (
+                                      <Camera className="w-3 h-3 text-accent shrink-0" />
+                                    )}
                                   </div>
                                   <div className="text-[10px] text-slate-500 dark:text-slate-400 font-mono-num">
                                     {recs.length > 1
                                       ? `${recs.length} ครั้ง`
-                                      : formatThaiShortDate(latest.inspectionDate).split(' ').slice(0, 2).join(' ')}
+                                      : formatThaiShortDate(latest.inspectionDate)
+                                          .split(' ')
+                                          .slice(0, 2)
+                                          .join(' ')}
                                   </div>
                                 </div>
                               ) : (
@@ -964,7 +1233,8 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                     </td>
                     {visibleWeeks.map((week) => {
                       const checked = generators.filter(
-                        (g) => (recordsByGenAndWeek.get(`${g.id}__${week.weekKey}`)?.length || 0) > 0
+                        (g) =>
+                          (recordsByGenAndWeek.get(`${g.id}__${week.weekKey}`)?.length || 0) > 0
                       ).length;
                       return (
                         <td
@@ -991,7 +1261,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
             </div>
             <div className="px-4 py-2.5 bg-slate-50/50 dark:bg-slate-800/30 border-t border-slate-200 dark:border-slate-800 text-[11px] text-slate-500 dark:text-slate-400 flex flex-wrap items-center justify-between gap-2">
               <span>
-                คลิกที่ช่องใดก็ได้ในตารางเพื่อดูรายละเอียดการตรวจของเครื่องและสัปดาห์นั้น หรือคลิกชื่อเครื่องเพื่อดูประวัติย้อนหลังทีละสัปดาห์
+                คลิกที่ช่องใดก็ได้ในตารางเพื่อดูรายละเอียดและรูปถ่ายของเครื่องและสัปดาห์นั้น หรือคลิกชื่อเครื่องเพื่อดูประวัติย้อนหลังทีละสัปดาห์
               </span>
             </div>
           </section>
@@ -1043,9 +1313,12 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                     <InspectionRecordRow
                       key={rec.id}
                       rec={rec}
+                      photoCache={photoCache}
                       compactHeader
                       isExpanded={expandedId === rec.id}
                       onToggleExpand={() => setExpandedId(expandedId === rec.id ? null : rec.id)}
+                      onLoadPhotos={onLoadPhotos}
+                      onOpenLightbox={handleOpenLightbox}
                       canAcknowledge={canAcknowledge}
                       actionBusy={actionBusy}
                       supervisorInput={supervisorInput}
@@ -1213,7 +1486,11 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                         {records.length > 0 && latest ? (
                           <>
                             <span className="font-mono-num text-slate-600 dark:text-slate-300">
-                              ตรวจแล้ว <strong className="text-slate-900 dark:text-slate-100">{records.length}</strong> ครั้ง · ล่าสุด{' '}
+                              ตรวจแล้ว{' '}
+                              <strong className="text-slate-900 dark:text-slate-100">
+                                {records.length}
+                              </strong>{' '}
+                              ครั้ง · ล่าสุด{' '}
                               <strong className={FUEL_STATUS_META[latest.fuelStatus].textColor}>
                                 {latest.fuelPercent.toFixed(1)}%
                               </strong>
@@ -1242,11 +1519,14 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                           <InspectionRecordRow
                             key={rec.id}
                             rec={rec}
+                            photoCache={photoCache}
                             compactHeader
                             isExpanded={expandedId === rec.id}
                             onToggleExpand={() =>
                               setExpandedId(expandedId === rec.id ? null : rec.id)
                             }
+                            onLoadPhotos={onLoadPhotos}
+                            onOpenLightbox={handleOpenLightbox}
                             canAcknowledge={canAcknowledge}
                             actionBusy={actionBusy}
                             supervisorInput={supervisorInput}
@@ -1276,7 +1556,97 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
         </div>
       )}
 
-      {/* TAB 3: ALL RECORDS CHRONOLOGICAL LIST */}
+      {/* TAB 3: PHOTO GALLERY */}
+      {activeTab === 'photo_gallery' && (
+        <div className="space-y-4">
+          <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-3">
+              <select
+                value={galleryGeneratorId}
+                onChange={(e) => setGalleryGeneratorId(e.target.value)}
+                className="px-3 py-2 text-sm bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-lg focus:outline-none focus:bg-white dark:focus:bg-slate-900 focus:border-accent"
+              >
+                <option value="all">ทุกเครื่องกำเนิดไฟฟ้า (1–10)</option>
+                {generators.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.name} ({g.brand}) — {g.building}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={galleryWeekFilter}
+                onChange={(e) => setGalleryWeekFilter(e.target.value)}
+                className="px-3 py-2 text-sm bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-lg focus:outline-none focus:bg-white dark:focus:bg-slate-900 focus:border-accent"
+              >
+                <option value="all">ทุกสัปดาห์</option>
+                {availableWeeks.map((w) => (
+                  <option key={w.weekKey} value={w.weekKey}>
+                    สัปดาห์ที่ {w.isoWeek} ({w.shortLabel}){w.isCurrentWeek ? ' — สัปดาห์นี้' : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="text-xs text-slate-500 dark:text-slate-400 font-mono-num">
+              พบรายการที่มีรูปภาพ {filteredPhotoGallery.length} รายการ
+            </div>
+          </section>
+
+          {filteredPhotoGallery.length === 0 ? (
+            <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl py-12 px-6 text-center space-y-3">
+              <Camera className="w-8 h-8 text-slate-400 mx-auto" />
+              <p className="text-sm text-slate-600 dark:text-slate-400">
+                ยังไม่มีรูปภาพหลักฐานการตรวจเช็กในเงื่อนไขที่เลือก
+              </p>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                สามารถถ่ายรูปหรือแนบรูปภาพได้สูงสุด 3 รูปต่อครั้งในหน้าบันทึกตรวจเช็ก (ส่วนที่ 4)
+              </p>
+              {canInspect && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onStartNewInspection(
+                      galleryGeneratorId !== 'all' ? galleryGeneratorId : undefined
+                    )
+                  }
+                  className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg btn-accent"
+                >
+                  <ClipboardCheck className="w-4 h-4" />
+                  ไปหน้าบันทึกตรวจเช็กพร้อมแนบรูป
+                </button>
+              )}
+            </section>
+          ) : (
+            <>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                {filteredPhotoGallery.slice(0, galleryLimit).map((rec) => (
+                  <PhotoGalleryCard
+                    key={rec.id}
+                    record={rec}
+                    photoCache={photoCache}
+                    onLoadPhotos={onLoadPhotos}
+                    onOpenLightbox={handleOpenLightbox}
+                  />
+                ))}
+              </div>
+              {filteredPhotoGallery.length > galleryLimit && (
+                <div className="text-center">
+                  <button
+                    type="button"
+                    onClick={() => setGalleryLimit((prev) => prev + 18)}
+                    className="px-4 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800"
+                  >
+                    แสดงรูปภาพเพิ่มเติม ({filteredPhotoGallery.length - galleryLimit} รายการ)
+                  </button>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      )}
+
+      {/* TAB 4: ALL RECORDS CHRONOLOGICAL LIST */}
       {activeTab === 'all_list' && (
         <div className="space-y-4">
           {/* Filter Toolbar */}
@@ -1382,8 +1752,11 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                   <InspectionRecordRow
                     key={rec.id}
                     rec={rec}
+                    photoCache={photoCache}
                     isExpanded={expandedId === rec.id}
                     onToggleExpand={() => setExpandedId(expandedId === rec.id ? null : rec.id)}
+                    onLoadPhotos={onLoadPhotos}
+                    onOpenLightbox={handleOpenLightbox}
                     canAcknowledge={canAcknowledge}
                     actionBusy={actionBusy}
                     supervisorInput={supervisorInput}
@@ -1394,6 +1767,17 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
             )}
           </section>
         </div>
+      )}
+
+      {/* Full-Screen Photo Lightbox Modal */}
+      {lightboxState && (
+        <PhotoLightboxModal
+          record={lightboxState.record}
+          photos={lightboxPhotos}
+          loading={lightboxState.loading}
+          initialIndex={lightboxState.initialIndex}
+          onClose={() => setLightboxState(null)}
+        />
       )}
     </div>
   );

@@ -51,7 +51,9 @@ import {
   FIELD_LIMITS,
   Generator,
   HospitalSettings,
+  InspectionPhoto,
   InspectionRecord,
+  PendingInspectionPhoto,
   RefillLog,
   RoleInvite,
   sanitizeText,
@@ -93,6 +95,7 @@ export interface NewInspectionPayload {
   correctiveAction: string;
   photoEvidenceNote: string;
   photoUrl: string;
+  photos?: PendingInspectionPhoto[];
 }
 
 export interface NewRefillPayload {
@@ -140,6 +143,8 @@ export function useFuelSystem() {
   const [signInBusy, setSignInBusy] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [toast, setToast] = useState<{ type: 'success' | 'error' | 'info'; message: string } | null>(null);
+  const [photoCache, setPhotoCache] = useState<Record<string, InspectionPhoto>>({});
+  const photoCacheRef = useRef<Record<string, InspectionPhoto>>({});
 
   const pendingRegistrationRef = useRef<{ displayName: string; department: string } | null>(null);
 
@@ -164,6 +169,8 @@ export function useFuelSystem() {
         setCloudSettings(null);
         setStaffList([]);
         setRoleInvites([]);
+        setPhotoCache({});
+        photoCacheRef.current = {};
         setHasLoadedCloudGenerators(false);
       }
     });
@@ -694,6 +701,30 @@ export function useFuelSystem() {
         payload.inspectionDate.slice(5, 7)
       )}/${payload.inspectionDate.slice(0, 4)}, ${payload.inspectionTime}:00`;
 
+      const incomingPhotos = (payload.photos || [])
+        .filter(
+          (p) =>
+            p.dataUrl &&
+            p.dataUrl.length >= 30 &&
+            p.dataUrl.length <= FIELD_LIMITS.photoDataUrl &&
+            /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(p.dataUrl)
+        )
+        .slice(0, FIELD_LIMITS.maxPhotosPerInspection);
+
+      const preparedPhotos: InspectionPhoto[] = incomingPhotos.map((p, idx) => ({
+        id: `photo-${id}-${idx + 1}`,
+        hospitalId: HOSPITAL_ID,
+        inspectionId: id,
+        generatorId: targetGen.id,
+        fileName: sanitizeText(p.fileName || `photo-${idx + 1}.jpg`, FIELD_LIMITS.photoFileName),
+        caption: sanitizeText(p.caption || '', FIELD_LIMITS.photoCaption),
+        mimeType: p.mimeType,
+        dataUrl: p.dataUrl,
+        uploadedByUid: user?.uid || 'local-preview',
+      }));
+
+      const photoIds = preparedPhotos.map((p) => p.id);
+
       const recordBase: InspectionRecord = {
         id,
         hospitalId: HOSPITAL_ID,
@@ -744,8 +775,19 @@ export function useFuelSystem() {
         correctiveAction: sanitizeText(payload.correctiveAction, FIELD_LIMITS.correctiveAction),
         photoEvidenceNote: sanitizeText(payload.photoEvidenceNote, FIELD_LIMITS.photoEvidenceNote),
         photoUrl: sanitizeText(payload.photoUrl, FIELD_LIMITS.photoUrl),
+        photoIds,
         acknowledgedBy: '',
         acknowledgedStatus: 'pending',
+      };
+
+      const cachePreparedPhotos = () => {
+        if (preparedPhotos.length === 0) return;
+        const additions: Record<string, InspectionPhoto> = {};
+        for (const ph of preparedPhotos) {
+          additions[ph.id] = ph;
+        }
+        photoCacheRef.current = { ...photoCacheRef.current, ...additions };
+        setPhotoCache((prev) => ({ ...prev, ...additions }));
       };
 
       if (isCloudConnected && cloudGenerators.length > 0 && user) {
@@ -759,6 +801,14 @@ export function useFuelSystem() {
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           });
+
+          for (const ph of preparedPhotos) {
+            batch.set(doc(db, 'inspectionPhotos', ph.id), {
+              ...ph,
+              uploadedByUid: user.uid,
+              createdAt: serverTimestamp(),
+            });
+          }
 
           const genRef = doc(db, 'generators', targetGen.id);
           batch.update(genRef, {
@@ -777,9 +827,12 @@ export function useFuelSystem() {
           });
 
           await batch.commit();
+          cachePreparedPhotos();
+          const photoMsg =
+            preparedPhotos.length > 0 ? ` พร้อมรูปถ่าย ${preparedPhotos.length} รูป` : '';
           showToast(
             'success',
-            `บันทึกผลตรวจ ${targetGen.name} (${targetGen.building}) ลงฐานข้อมูลแล้ว — คงเหลือ ${calc.percent}%`
+            `บันทึกผลตรวจ ${targetGen.name} (${targetGen.building})${photoMsg} ลงฐานข้อมูลแล้ว — คงเหลือ ${calc.percent}%`
           );
           return true;
         } catch (error) {
@@ -789,6 +842,7 @@ export function useFuelSystem() {
         }
       }
 
+      cachePreparedPhotos();
       setLocalInspections((prev) => [recordBase, ...prev]);
       setLocalGenerators((prev) =>
         prev.map((g) =>
@@ -813,6 +867,39 @@ export function useFuelSystem() {
       return true;
     },
     [permissions.canInspect, generators, settings, user, isCloudConnected, cloudGenerators.length, showToast]
+  );
+
+  const loadInspectionPhotos = useCallback(
+    async (photoIds: string[]): Promise<InspectionPhoto[]> => {
+      if (!photoIds || photoIds.length === 0) return [];
+      const uniqueIds = Array.from(new Set(photoIds)).slice(0, 12);
+      const missingIds = uniqueIds.filter((pid) => !photoCacheRef.current[pid]);
+
+      if (missingIds.length > 0 && isCloudConnected && user) {
+        const fetchedEntries: Record<string, InspectionPhoto> = {};
+        await Promise.all(
+          missingIds.map(async (pid) => {
+            try {
+              const snap = await getDoc(doc(db, 'inspectionPhotos', pid));
+              if (snap.exists()) {
+                fetchedEntries[pid] = snap.data() as InspectionPhoto;
+              }
+            } catch (error) {
+              handleFirestoreError(error, OperationType.GET, `inspectionPhotos/${pid}`);
+            }
+          })
+        );
+        if (Object.keys(fetchedEntries).length > 0) {
+          photoCacheRef.current = { ...photoCacheRef.current, ...fetchedEntries };
+          setPhotoCache((prev) => ({ ...prev, ...fetchedEntries }));
+        }
+      }
+
+      return uniqueIds
+        .map((pid) => photoCacheRef.current[pid])
+        .filter((item): item is InspectionPhoto => Boolean(item));
+    },
+    [isCloudConnected, user]
   );
 
   const recordRefill = useCallback(
@@ -1217,6 +1304,7 @@ export function useFuelSystem() {
     settings,
     staffList,
     roleInvites,
+    photoCache,
     clearAuthError,
     handleSignIn,
     handleSignInWithPassword,
@@ -1225,6 +1313,7 @@ export function useFuelSystem() {
     handleSignOut,
     seedInitialGenerators,
     submitInspection,
+    loadInspectionPhotos,
     recordRefill,
     updateGeneratorSpec,
     acknowledgeInspection,

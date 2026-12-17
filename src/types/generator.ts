@@ -123,10 +123,33 @@ export interface InspectionRecord {
   correctiveAction: string;
   photoEvidenceNote: string;
   photoUrl: string;
+  photoIds?: string[];
   acknowledgedBy: string;
   acknowledgedStatus: AcknowledgedStatus;
   createdAt?: unknown;
   updatedAt?: unknown;
+}
+
+export interface InspectionPhoto {
+  id: string;
+  hospitalId: string;
+  inspectionId: string;
+  generatorId: string;
+  fileName: string;
+  caption: string;
+  mimeType: 'image/jpeg' | 'image/png' | 'image/webp';
+  dataUrl: string;
+  uploadedByUid: string;
+  createdAt?: unknown;
+}
+
+export interface PendingInspectionPhoto {
+  tempId: string;
+  fileName: string;
+  caption: string;
+  mimeType: 'image/jpeg' | 'image/png' | 'image/webp';
+  dataUrl: string;
+  sizeKb: number;
 }
 
 export interface RefillLog {
@@ -175,6 +198,10 @@ export const FIELD_LIMITS = {
   correctiveAction: 1000,
   photoEvidenceNote: 300,
   photoUrl: 500,
+  photoFileName: 160,
+  photoCaption: 200,
+  photoDataUrl: 300000,
+  maxPhotosPerInspection: 3,
   acknowledgedBy: 120,
   department: 160,
   hospitalName: 160,

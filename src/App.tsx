@@ -483,10 +483,12 @@ export default function App() {
             <HistoryView
               generators={system.generators}
               inspections={system.inspections}
+              photoCache={system.photoCache}
               defaultSupervisorName={staffDisplayName}
               canAcknowledge={system.permissions.canAcknowledge}
               canInspect={system.permissions.canInspect}
               actionBusy={system.actionBusy}
+              onLoadPhotos={system.loadInspectionPhotos}
               onAcknowledge={system.acknowledgeInspection}
               onStartNewInspection={(generatorId) => handleStartInspection(generatorId)}
             />

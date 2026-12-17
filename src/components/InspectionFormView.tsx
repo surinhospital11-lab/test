@@ -3,7 +3,10 @@ import {
   AlertTriangle,
   Camera,
   ClipboardCheck,
+  ImagePlus,
+  Loader2,
   RotateCcw,
+  Trash2,
 } from 'lucide-react';
 import {
   calculateFuelMetrics,
@@ -21,9 +24,11 @@ import {
   InspectionFrequency,
   LeakStatus,
   MachineStatus,
+  PendingInspectionPhoto,
   TestRunStatus,
   WaterContaminationStatus,
 } from '../types/generator';
+import { compressInspectionImage } from '../utils/imageCompression';
 
 interface InspectionFormViewProps {
   generators: Generator[];
@@ -94,7 +99,8 @@ export const InspectionFormView: React.FC<InspectionFormViewProps> = ({
   const [correctiveAction, setCorrectiveAction] = useState<string>('');
   const [photoUrl, setPhotoUrl] = useState<string>('');
   const [photoEvidenceNote, setPhotoEvidenceNote] = useState<string>('');
-  const [photoPreviewUrl, setPhotoPreviewUrl] = useState<string | null>(null);
+  const [attachedPhotos, setAttachedPhotos] = useState<PendingInspectionPhoto[]>([]);
+  const [photoProcessing, setPhotoProcessing] = useState<boolean>(false);
   const [formError, setFormError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -156,16 +162,61 @@ export const InspectionFormView: React.FC<InspectionFormViewProps> = ({
     }
   }, [hasSafetyIssue]);
 
-  const handlePhotoFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    if (photoPreviewUrl) {
-      URL.revokeObjectURL(photoPreviewUrl);
+  const handlePhotoFilesSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const fileList = e.target.files;
+    if (!fileList || fileList.length === 0) return;
+    setFormError(null);
+
+    const remainingSlots = FIELD_LIMITS.maxPhotosPerInspection - attachedPhotos.length;
+    if (remainingSlots <= 0) {
+      setFormError(`แนบได้สูงสุด ${FIELD_LIMITS.maxPhotosPerInspection} รูปต่อการตรวจเช็ก 1 ครั้ง`);
+      e.target.value = '';
+      return;
     }
-    const objUrl = URL.createObjectURL(file);
-    setPhotoPreviewUrl(objUrl);
-    const sizeKb = Math.round(file.size / 1024);
-    setPhotoEvidenceNote(`แนบภาพถ่าย: ${file.name} (${sizeKb} KB) เมื่อ ${inspectionDate} ${inspectionTime}`);
+
+    const files = Array.from(fileList).slice(0, remainingSlots);
+    setPhotoProcessing(true);
+    try {
+      const processed: PendingInspectionPhoto[] = [];
+      for (const file of files) {
+        const compressed = await compressInspectionImage(file);
+        processed.push(compressed);
+      }
+      setAttachedPhotos((prev) => {
+        const next = [...prev, ...processed].slice(0, FIELD_LIMITS.maxPhotosPerInspection);
+        const totalKb = next.reduce((sum, p) => sum + p.sizeKb, 0);
+        setPhotoEvidenceNote(
+          `แนบภาพถ่าย ${next.length} รูป (${totalKb} KB) เมื่อ ${inspectionDate} ${inspectionTime}`
+        );
+        return next;
+      });
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'ไม่สามารถประมวลผลรูปภาพได้');
+    } finally {
+      setPhotoProcessing(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleRemovePhoto = (tempId: string) => {
+    setAttachedPhotos((prev) => {
+      const next = prev.filter((p) => p.tempId !== tempId);
+      if (next.length === 0) {
+        setPhotoEvidenceNote('');
+      } else {
+        const totalKb = next.reduce((sum, p) => sum + p.sizeKb, 0);
+        setPhotoEvidenceNote(
+          `แนบภาพถ่าย ${next.length} รูป (${totalKb} KB) เมื่อ ${inspectionDate} ${inspectionTime}`
+        );
+      }
+      return next;
+    });
+  };
+
+  const handleUpdatePhotoCaption = (tempId: string, caption: string) => {
+    setAttachedPhotos((prev) =>
+      prev.map((p) => (p.tempId === tempId ? { ...p, caption } : p))
+    );
   };
 
   const handleReset = () => {
@@ -197,10 +248,7 @@ export const InspectionFormView: React.FC<InspectionFormViewProps> = ({
     setCorrectiveAction('');
     setPhotoUrl('');
     setPhotoEvidenceNote('');
-    if (photoPreviewUrl) {
-      URL.revokeObjectURL(photoPreviewUrl);
-      setPhotoPreviewUrl(null);
-    }
+    setAttachedPhotos([]);
     setFormError(null);
   };
 
@@ -258,6 +306,7 @@ export const InspectionFormView: React.FC<InspectionFormViewProps> = ({
       correctiveAction,
       photoEvidenceNote,
       photoUrl,
+      photos: attachedPhotos,
     });
 
     if (ok) {
@@ -904,35 +953,110 @@ export const InspectionFormView: React.FC<InspectionFormViewProps> = ({
               />
             </div>
 
-            <div className="md:col-span-2">
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                แนบภาพถ่ายจากมือถือ / เครื่องคอมพิวเตอร์ (สำหรับตรวจสอบและบันทึกรายละเอียดไฟล์)
-              </label>
-              <div className="flex flex-col sm:flex-row sm:items-center gap-4">
-                <label className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium text-slate-700 dark:text-slate-200 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer whitespace-nowrap w-fit">
-                  <Camera className="w-4 h-4" />
-                  เลือกไฟล์รูปถ่าย
+            <div className="md:col-span-2 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  แนบภาพถ่ายหลักฐานจริง (เก็บในระบบและเรียกดูย้อนหลังได้ · สูงสุด{' '}
+                  {FIELD_LIMITS.maxPhotosPerInspection} รูป)
+                </label>
+                <span className="text-[11px] text-slate-500 dark:text-slate-400 font-mono-num">
+                  แนบแล้ว {attachedPhotos.length}/{FIELD_LIMITS.maxPhotosPerInspection} รูป
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3">
+                <label
+                  className={`inline-flex items-center gap-2 px-3.5 py-2.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap ${
+                    attachedPhotos.length >= FIELD_LIMITS.maxPhotosPerInspection || photoProcessing
+                      ? 'opacity-50 pointer-events-none bg-slate-100 dark:bg-slate-800 text-slate-400 border-slate-200 dark:border-slate-700'
+                      : 'btn-accent border-transparent cursor-pointer'
+                  }`}
+                >
+                  {photoProcessing ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Camera className="w-4 h-4" />
+                  )}
+                  ถ่ายรูปจากกล้อง
                   <input
                     type="file"
                     accept="image/*"
-                    onChange={handlePhotoFileChange}
+                    capture="environment"
+                    disabled={
+                      attachedPhotos.length >= FIELD_LIMITS.maxPhotosPerInspection ||
+                      photoProcessing
+                    }
+                    onChange={handlePhotoFilesSelected}
                     className="hidden"
                   />
                 </label>
-                {photoEvidenceNote && (
-                  <span className="text-xs text-slate-600 dark:text-slate-400">
-                    {photoEvidenceNote}
+
+                <label
+                  className={`inline-flex items-center gap-2 px-3.5 py-2.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap ${
+                    attachedPhotos.length >= FIELD_LIMITS.maxPhotosPerInspection || photoProcessing
+                      ? 'opacity-50 pointer-events-none bg-slate-100 dark:bg-slate-800 text-slate-400 border-slate-200 dark:border-slate-700'
+                      : 'text-slate-700 dark:text-slate-200 bg-slate-50 dark:bg-slate-800 border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer'
+                  }`}
+                >
+                  <ImagePlus className="w-4 h-4" />
+                  เลือกจากคลังรูปภาพ / คอมพิวเตอร์
+                  <input
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    disabled={
+                      attachedPhotos.length >= FIELD_LIMITS.maxPhotosPerInspection ||
+                      photoProcessing
+                    }
+                    onChange={handlePhotoFilesSelected}
+                    className="hidden"
+                  />
+                </label>
+
+                {photoProcessing && (
+                  <span className="text-xs text-slate-500 dark:text-slate-400">
+                    กำลังย่อขนาดรูปภาพให้คมชัดและบันทึกได้รวดเร็ว...
                   </span>
                 )}
               </div>
-              {photoPreviewUrl && (
-                <div className="mt-3">
-                  <img
-                    src={photoPreviewUrl}
-                    alt="ภาพถ่ายหลักฐานการตรวจเช็กน้ำมัน"
-                    referrerPolicy="no-referrer"
-                    className="h-36 w-auto rounded-lg border border-slate-200 dark:border-slate-700 object-cover"
-                  />
+
+              {attachedPhotos.length > 0 && (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+                  {attachedPhotos.map((photo, idx) => (
+                    <div
+                      key={photo.tempId}
+                      className="border border-slate-200 dark:border-slate-700 rounded-lg overflow-hidden bg-slate-50 dark:bg-slate-800/60"
+                    >
+                      <div className="relative aspect-[4/3] bg-slate-900">
+                        <img
+                          src={photo.dataUrl}
+                          alt={photo.caption || `รูปภาพที่ ${idx + 1}`}
+                          className="w-full h-full object-cover"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => handleRemovePhoto(photo.tempId)}
+                          className="absolute top-2 right-2 p-1.5 rounded-md bg-slate-950/75 text-white hover:bg-red-600 transition-colors"
+                          aria-label="ลบรูปภาพนี้"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                        <span className="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded bg-slate-950/75 text-[10px] text-white font-mono-num">
+                          รูปที่ {idx + 1} · {photo.sizeKb} KB
+                        </span>
+                      </div>
+                      <div className="p-2">
+                        <input
+                          type="text"
+                          maxLength={FIELD_LIMITS.photoCaption}
+                          value={photo.caption}
+                          onChange={(e) => handleUpdatePhotoCaption(photo.tempId, e.target.value)}
+                          placeholder="คำอธิบายรูป (เช่น หน้าจอไฟ, มาตรวัดน้ำมัน)"
+                          className="w-full px-2.5 py-1.5 text-xs bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-md focus:outline-none focus:border-accent"
+                        />
+                      </div>
+                    </div>
+                  ))}
                 </div>
               )}
             </div>

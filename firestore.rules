@@ -188,7 +188,7 @@ service cloud.firestore {
           'batteryChargerCheck', 'engineOilLevel', 'coolantLevel', 'beltHoseCheck',
           'atsModeCheck', 'airExhaustCheck', 'testRunStatus',
           'fuelStatus', 'overallResult', 'issueDetails', 'correctiveAction',
-          'photoEvidenceNote', 'photoUrl', 'acknowledgedBy', 'acknowledgedStatus',
+          'photoEvidenceNote', 'photoUrl', 'photoIds', 'acknowledgedBy', 'acknowledgedStatus',
           'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
@@ -234,10 +234,42 @@ service cloud.firestore {
         && data.correctiveAction is string && data.correctiveAction.size() <= 1000
         && data.photoEvidenceNote is string && data.photoEvidenceNote.size() <= 300
         && data.photoUrl is string && data.photoUrl.size() <= 500
+        && (!('photoIds' in data) || (
+          data.photoIds is list
+          && data.photoIds.size() <= 3
+          && (data.photoIds.size() == 0 || (data.photoIds[0] is string && data.photoIds[0].size() >= 1 && data.photoIds[0].size() <= 128))
+        ))
         && data.acknowledgedBy is string && data.acknowledgedBy.size() <= 120
         && data.acknowledgedStatus in ['pending', 'acknowledged']
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: InspectionPhoto
+    function isValidInspectionPhoto(data) {
+      return data.keys().hasAll([
+          'id', 'hospitalId', 'inspectionId', 'generatorId',
+          'fileName', 'caption', 'mimeType', 'dataUrl',
+          'uploadedByUid', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'hospitalId', 'inspectionId', 'generatorId',
+          'fileName', 'caption', 'mimeType', 'dataUrl',
+          'uploadedByUid', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && data.hospitalId == 'surin-hospital'
+        && isValidId(data.inspectionId)
+        && isValidId(data.generatorId) && data.generatorId.size() <= 64
+        && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 160
+        && data.caption is string && data.caption.size() <= 200
+        && data.mimeType in ['image/jpeg', 'image/png', 'image/webp']
+        && data.dataUrl is string
+        && data.dataUrl.size() >= 30
+        && data.dataUrl.size() <= 300000
+        && data.dataUrl.matches('^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$')
+        && isValidId(data.uploadedByUid) && data.uploadedByUid == request.auth.uid
+        && data.createdAt is timestamp;
     }
 
     // Validation Blueprint: RefillLog
@@ -438,6 +470,22 @@ service cloud.firestore {
           ]))
         );
       allow delete: if isAdmin() && isValidId(inspectionId);
+    }
+
+    // Collection: /inspectionPhotos/{photoId} (On-demand compressed evidence photos)
+    match /inspectionPhotos/{photoId} {
+      allow get: if isAuthenticated() && isValidId(photoId) && isActiveMember();
+      allow list: if false;
+      allow create: if isAuthenticated()
+        && isValidId(photoId)
+        && isValidInspectionPhoto(incoming())
+        && incoming().id == photoId
+        && incoming().uploadedByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && isInspectorOrAbove()
+        && existsAfter(/databases/$(database)/documents/inspections/$(incoming().inspectionId));
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(photoId);
     }
 
     // Collection: /refillLogs/{refillId}
