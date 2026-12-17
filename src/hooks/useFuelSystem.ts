@@ -50,6 +50,7 @@ import {
   clampNumber,
   FIELD_LIMITS,
   Generator,
+  getSafeHttpUrl,
   HospitalSettings,
   InspectionPhoto,
   InspectionRecord,
@@ -197,7 +198,8 @@ export function useFuelSystem() {
           const pendingReg = pendingRegistrationRef.current;
           pendingRegistrationRef.current = null;
 
-          let assignedRole: StaffRole = isBootstrappedAdmin ? 'admin' : 'inspector';
+          let assignedRole: StaffRole = isBootstrappedAdmin ? 'admin' : 'viewer';
+          let assignedStatus: AccountStatus = isBootstrappedAdmin ? 'active' : 'suspended';
           let assignedName =
             pendingReg?.displayName ||
             user.displayName ||
@@ -217,12 +219,13 @@ export function useFuelSystem() {
                   inv.role === 'viewer' || inv.role === 'inspector' || user.emailVerified;
                 if (canClaimRole) {
                   assignedRole = inv.role;
+                  assignedStatus = 'active';
                 }
                 if (!pendingReg?.displayName && inv.displayName) assignedName = inv.displayName;
                 if (!pendingReg?.department && inv.department) assignedDept = inv.department;
               }
             } catch {
-              // No pre-assigned invite available; proceed with default inspector role
+              // No pre-assigned invite available; account starts suspended as viewer pending Admin approval
             }
           }
 
@@ -231,7 +234,7 @@ export function useFuelSystem() {
             displayName: sanitizeText(assignedName, FIELD_LIMITS.inspectorName),
             email: sanitizeText((user.email || 'staff@surinhospital.go.th').toLowerCase(), 160),
             role: assignedRole,
-            status: 'active' as AccountStatus,
+            status: assignedStatus,
             department: sanitizeText(assignedDept, FIELD_LIMITS.department),
             hospitalId: HOSPITAL_ID,
             createdAt: serverTimestamp(),
@@ -417,7 +420,12 @@ export function useFuelSystem() {
             const raw = d.data() as StaffProfile;
             return { ...raw, status: raw.status || 'active' };
           })
-          .sort((a, b) => a.email.localeCompare(b.email));
+          .sort((a, b) => {
+            if (a.status !== b.status) {
+              return a.status === 'suspended' ? -1 : 1;
+            }
+            return a.email.localeCompare(b.email);
+          });
         setStaffList(rows);
       },
       (error) => handleFirestoreError(error, OperationType.LIST, 'staff')
@@ -594,7 +602,7 @@ export function useFuelSystem() {
           params.password
         );
         await updateProfile(cred.user, { displayName: cleanName });
-        showToast('success', 'สมัครใช้งานสำเร็จ เข้าสู่ระบบเรียบร้อยแล้ว');
+        showToast('success', 'สร้างบัญชีเรียบร้อยแล้ว กำลังตรวจสอบสิทธิ์การเข้าใช้งาน');
         return true;
       } catch (error) {
         pendingRegistrationRef.current = null;
@@ -774,7 +782,7 @@ export function useFuelSystem() {
         issueDetails: sanitizeText(payload.issueDetails, FIELD_LIMITS.issueDetails),
         correctiveAction: sanitizeText(payload.correctiveAction, FIELD_LIMITS.correctiveAction),
         photoEvidenceNote: sanitizeText(payload.photoEvidenceNote, FIELD_LIMITS.photoEvidenceNote),
-        photoUrl: sanitizeText(payload.photoUrl, FIELD_LIMITS.photoUrl),
+        photoUrl: getSafeHttpUrl(payload.photoUrl),
         photoIds,
         acknowledgedBy: '',
         acknowledgedStatus: 'pending',

@@ -22,6 +22,7 @@ import {
   GOOGLE_SHEETS_FORMULAS,
 } from '../data/surinGenerators';
 import {
+  escapeCsvCell,
   Generator,
   HospitalSchedule,
   HospitalSettings,
@@ -39,14 +40,6 @@ interface ReportsAndSheetsViewProps {
   canEditSettings: boolean;
   actionBusy: boolean;
   onSaveSettings: (next: Omit<HospitalSettings, 'updatedByUid' | 'updatedAt'>) => Promise<boolean>;
-}
-
-function escapeCsvCell(val: string | number): string {
-  const s = String(val ?? '');
-  if (s.includes(',') || s.includes('"') || s.includes('\n')) {
-    return `"${s.replace(/"/g, '""')}"`;
-  }
-  return s;
 }
 
 function downloadCsv(filename: string, headers: string[], rows: (string | number)[][]) {

@@ -174,10 +174,16 @@ export const UsersPermissionsView: React.FC<UsersPermissionsViewProps> = ({
                   รายชื่อผู้ใช้งานที่ลงทะเบียนในระบบ ({staffList.length} บัญชี)
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  เปลี่ยนระดับสิทธิ์หรือระงับการใช้งานได้ทันที มีผลบังคับใช้ระดับฐานข้อมูลทันที
+                  บัญชีที่สมัครใหม่เองโดยยังไม่มีคำเชิญจะรอการอนุมัติก่อนเข้าดูหรือบันทึกข้อมูล — เลือกระดับสิทธิ์แล้วกดอนุมัติได้ทันที
                 </p>
               </div>
             </div>
+            {staffList.some((m) => (m.status || 'active') === 'suspended') && (
+              <span className="text-xs font-semibold text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 px-3 py-1 rounded-lg whitespace-nowrap">
+                รออนุมัติ / ระงับสิทธิ์{' '}
+                {staffList.filter((m) => (m.status || 'active') === 'suspended').length} บัญชี
+              </span>
+            )}
           </div>
 
           <div className="overflow-x-auto">
@@ -238,7 +244,7 @@ export const UsersPermissionsView: React.FC<UsersPermissionsViewProps> = ({
                                 : 'text-red-700 dark:text-red-400'
                             }`}
                           >
-                            {memberStatus === 'active' ? 'ใช้งานปกติ' : 'ระงับสิทธิ์'}
+                            {memberStatus === 'active' ? 'ใช้งานปกติ' : 'รออนุมัติ / ระงับ'}
                           </span>
                           {!isSelf && (
                             <button
@@ -255,7 +261,7 @@ export const UsersPermissionsView: React.FC<UsersPermissionsViewProps> = ({
                               }
                               className="text-xs font-medium text-accent hover:underline disabled:opacity-50"
                             >
-                              {memberStatus === 'active' ? 'ระงับบัญชี' : 'เปิดใช้งานใหม่'}
+                              {memberStatus === 'active' ? 'ระงับบัญชี' : 'อนุมัติ / เปิดใช้งาน'}
                             </button>
                           )}
                         </div>

@@ -234,10 +234,13 @@ service cloud.firestore {
         && data.correctiveAction is string && data.correctiveAction.size() <= 1000
         && data.photoEvidenceNote is string && data.photoEvidenceNote.size() <= 300
         && data.photoUrl is string && data.photoUrl.size() <= 500
+        && (data.photoUrl == '' || data.photoUrl.matches('^https?://.+'))
         && (!('photoIds' in data) || (
           data.photoIds is list
           && data.photoIds.size() <= 3
-          && (data.photoIds.size() == 0 || (data.photoIds[0] is string && data.photoIds[0].size() >= 1 && data.photoIds[0].size() <= 128))
+          && (data.photoIds.size() < 1 || isValidId(data.photoIds[0]))
+          && (data.photoIds.size() < 2 || isValidId(data.photoIds[1]))
+          && (data.photoIds.size() < 3 || isValidId(data.photoIds[2]))
         ))
         && data.acknowledgedBy is string && data.acknowledgedBy.size() <= 120
         && data.acknowledgedStatus in ['pending', 'acknowledged']
@@ -337,23 +340,23 @@ service cloud.firestore {
         && incoming().uid == userId
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && (!('status' in incoming()) || incoming().status == 'active')
         && (
           (userId == request.auth.uid
             && incoming().email.lower() == request.auth.token.email.lower()
             && (
-              incoming().role == 'inspector'
-              || isBootstrappedAdmin()
+              (isBootstrappedAdmin() && incoming().role == 'admin' && incoming().status == 'active')
               || (
-                exists(/databases/$(database)/documents/roleInvites/$(request.auth.token.email.lower().replace('[^a-z0-9]', '_')))
+                incoming().status == 'active'
+                && exists(/databases/$(database)/documents/roleInvites/$(request.auth.token.email.lower().replace('[^a-z0-9]', '_')))
                 && get(/databases/$(database)/documents/roleInvites/$(request.auth.token.email.lower().replace('[^a-z0-9]', '_'))).data.role == incoming().role
                 && (
                   incoming().role in ['viewer', 'inspector']
                   || isVerified()
                 )
               )
+              || (incoming().role == 'viewer' && incoming().status == 'suspended')
             ))
-          || isAdmin()
+          || (isAdmin() && (!('status' in incoming()) || incoming().status in ['active', 'suspended']))
         );
       allow update: if isAuthenticated()
         && isValidId(userId)

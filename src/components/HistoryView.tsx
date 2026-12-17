@@ -22,7 +22,13 @@ import {
   FUEL_STATUS_META,
   MACHINE_STATUS_LABELS,
 } from '../data/surinGenerators';
-import { Generator, InspectionPhoto, InspectionRecord } from '../types/generator';
+import {
+  escapeCsvCell,
+  Generator,
+  getSafeHttpUrl,
+  InspectionPhoto,
+  InspectionRecord,
+} from '../types/generator';
 import {
   buildRecentWeeks,
   extractAvailableWeeks,
@@ -60,14 +66,6 @@ const TEST_RUN_LABELS = {
   no_load: 'ทดสอบเดินเครื่องเปล่า (No-Load)',
   with_load: 'ทดสอบจ่ายโหลดจริง (With-Load)',
 };
-
-function escapeCsvCell(val: string | number): string {
-  const s = String(val ?? '');
-  if (s.includes(',') || s.includes('"') || s.includes('\n')) {
-    return `"${s.replace(/"/g, '""')}"`;
-  }
-  return s;
-}
 
 function downloadWeeklyCsv(filename: string, headers: string[], rows: (string | number)[][]) {
   const bom = '\uFEFF';
@@ -118,6 +116,7 @@ const InspectionRecordRow: React.FC<InspectionRecordRowProps> = ({
   const meta = FUEL_STATUS_META[rec.fuelStatus];
   const photoIds = rec.photoIds || [];
   const photoCount = photoIds.length;
+  const safePhotoUrl = getSafeHttpUrl(rec.photoUrl);
   const [loadingThumbs, setLoadingThumbs] = useState(false);
 
   // Lazy-load thumbnails when user expands this row
@@ -224,9 +223,9 @@ const InspectionRecordRow: React.FC<InspectionRecordRowProps> = ({
               ดูรูปภาพ ({photoCount})
             </button>
           )}
-          {photoCount === 0 && rec.photoUrl && (
+          {photoCount === 0 && safePhotoUrl && (
             <a
-              href={rec.photoUrl}
+              href={safePhotoUrl}
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-accent bg-accent-soft border border-slate-200 dark:border-slate-700 rounded-lg hover:opacity-90 whitespace-nowrap"
@@ -542,9 +541,9 @@ const InspectionRecordRow: React.FC<InspectionRecordRowProps> = ({
                   </span>
                 </div>
               )}
-              {rec.photoUrl && (
+              {safePhotoUrl && (
                 <a
-                  href={rec.photoUrl}
+                  href={safePhotoUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-1 text-accent font-medium hover:underline"
@@ -592,6 +591,7 @@ const PhotoGalleryCard: React.FC<PhotoGalleryCardProps> = ({
   }, [firstPhotoId, firstPhoto, onLoadPhotos]);
 
   const fuelMeta = FUEL_STATUS_META[record.fuelStatus];
+  const safeExternalUrl = getSafeHttpUrl(record.photoUrl);
 
   return (
     <article className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden flex flex-col">
@@ -625,9 +625,9 @@ const PhotoGalleryCard: React.FC<PhotoGalleryCardProps> = ({
             </span>
           )}
         </button>
-      ) : (
+      ) : safeExternalUrl ? (
         <a
-          href={record.photoUrl}
+          href={safeExternalUrl}
           target="_blank"
           rel="noopener noreferrer"
           className="aspect-[4/3] w-full bg-slate-100 dark:bg-slate-800 flex flex-col items-center justify-center gap-2 text-accent hover:bg-slate-200/70 dark:hover:bg-slate-700/70 transition-colors p-4 text-center"
@@ -635,7 +635,7 @@ const PhotoGalleryCard: React.FC<PhotoGalleryCardProps> = ({
           <ExternalLink className="w-6 h-6" />
           <span className="text-xs font-medium">เปิดรูปถ่ายจากลิงก์ภายนอก</span>
         </a>
-      )}
+      ) : null}
 
       <div className="p-3.5 space-y-1.5 flex-1 flex flex-col justify-between text-xs">
         <div className="space-y-1">
@@ -768,7 +768,9 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
   const recordsWithPhotos = useMemo(
     () =>
       sortInspectionsNewestFirst(
-        inspections.filter((rec) => (rec.photoIds && rec.photoIds.length > 0) || Boolean(rec.photoUrl))
+        inspections.filter(
+          (rec) => (rec.photoIds && rec.photoIds.length > 0) || Boolean(getSafeHttpUrl(rec.photoUrl))
+        )
       ),
     [inspections]
   );

@@ -9,7 +9,7 @@ import {
   X,
 } from 'lucide-react';
 import { FUEL_STATUS_META } from '../data/surinGenerators';
-import { InspectionPhoto, InspectionRecord } from '../types/generator';
+import { getSafeHttpUrl, InspectionPhoto, InspectionRecord } from '../types/generator';
 import { formatThaiShortDate } from '../utils/weeklyHistory';
 
 interface PhotoLightboxModalProps {
@@ -49,6 +49,7 @@ export const PhotoLightboxModal: React.FC<PhotoLightboxModalProps> = ({
 
   const currentPhoto = photos[activeIndex] || null;
   const fuelMeta = FUEL_STATUS_META[record.fuelStatus];
+  const safePhotoUrl = getSafeHttpUrl(record.photoUrl);
 
   const handleDownload = () => {
     if (!currentPhoto) return;
@@ -156,9 +157,9 @@ export const PhotoLightboxModal: React.FC<PhotoLightboxModalProps> = ({
             <div className="flex flex-col items-center gap-2 text-slate-400 text-xs text-center p-6">
               <ImageOff className="w-8 h-8" />
               <span>ไม่พบไฟล์รูปภาพในระบบ</span>
-              {record.photoUrl && (
+              {safePhotoUrl && (
                 <a
-                  href={record.photoUrl}
+                  href={safePhotoUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-1 text-emerald-400 hover:underline mt-1"
@@ -207,11 +208,11 @@ export const PhotoLightboxModal: React.FC<PhotoLightboxModalProps> = ({
             </div>
           )}
 
-          {record.photoUrl && (
+          {safePhotoUrl && (
             <div className="pt-1 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs">
               <span className="text-slate-500 dark:text-slate-400">ลิงก์รูปถ่ายเพิ่มเติม:</span>
               <a
-                href={record.photoUrl}
+                href={safePhotoUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1 text-accent font-medium hover:underline"

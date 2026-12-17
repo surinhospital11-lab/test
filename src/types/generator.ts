@@ -221,3 +221,38 @@ export function clampNumber(value: number, min: number, max: number): number {
   if (!Number.isFinite(value)) return min;
   return Math.min(max, Math.max(min, value));
 }
+
+/**
+ * Allows only explicit http:// or https:// URLs to prevent javascript:, data:, or vbscript: link execution.
+ */
+export function getSafeHttpUrl(rawUrl: string | undefined | null): string {
+  if (!rawUrl) return '';
+  const trimmed = rawUrl.trim().slice(0, FIELD_LIMITS.photoUrl);
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.href;
+    }
+  } catch {
+    return '';
+  }
+  return '';
+}
+
+/**
+ * Escapes CSV cells and neutralizes spreadsheet formula injection (=, +, -, @, tab, CR).
+ */
+export function escapeCsvCell(val: string | number | null | undefined): string {
+  if (typeof val === 'number') {
+    return Number.isFinite(val) ? String(val) : '';
+  }
+  let s = String(val ?? '');
+  if (/^[=+\-@\t\r]/.test(s)) {
+    s = `'${s}`;
+  }
+  if (s.includes(',') || s.includes('"') || s.includes('\n') || s.includes('\r')) {
+    return `"${s.replace(/"/g, '""')}"`;
+  }
+  return s;
+}

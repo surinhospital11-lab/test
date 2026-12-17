@@ -314,7 +314,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                       สมัครบัญชีเจ้าหน้าที่ใหม่
                     </h2>
                     <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                      บัญชีใหม่เริ่มต้นเป็นสิทธิ์เจ้าหน้าที่ตรวจเช็ก (ผู้ดูแลระบบปรับสิทธิ์เพิ่มได้ภายหลัง)
+                      หากผู้ดูแลระบบกำหนดสิทธิ์ล่วงหน้าไว้จะเข้าใช้งานได้ทันที หากยังไม่ได้กำหนดสิทธิ์บัญชีจะรอการอนุมัติจากผู้ดูแลระบบเพื่อความปลอดภัยของข้อมูลโรงพยาบาล
                     </p>
                   </div>
 
@@ -434,7 +434,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 เข้าสู่ระบบด้วยบัญชี Google
               </button>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-                ผู้ดูแลระบบหลัก (<span className="font-mono-num">surin.hospital11@gmail.com</span>) แนะนำเข้าสู่ระบบด้วย Google เพื่อรับสิทธิ์ <strong>Admin</strong> โดยอัตโนมัติ
+                ผู้ดูแลระบบและเจ้าหน้าที่ที่กำหนดสิทธิ์ล่วงหน้าไว้ด้วยอีเมล Google สามารถกดเข้าสู่ระบบด้วยบัญชี Google ได้ทันที
               </p>
             </div>
           </section>
@@ -461,13 +461,13 @@ export const SuspendedView: React.FC<SuspendedViewProps> = ({
         <div className="flex items-center gap-3 text-red-700 dark:text-red-400">
           <ShieldAlert className="w-6 h-6 shrink-0" />
           <h1 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
-            บัญชีนี้ถูกระงับสิทธิ์ชั่วคราว
+            รอผู้ดูแลระบบอนุมัติสิทธิ์ / บัญชีถูกระงับชั่วคราว
           </h1>
         </div>
         <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
           บัญชี <strong>{displayName}</strong> (
-          <span className="font-mono-num">{formatAccountIdentifier(email)}</span>) ถูกระงับการใช้งานโดยผู้ดูแลระบบ
-          กรุณาติดต่อผู้ดูแลระบบกลุ่มงานโครงสร้างพื้นฐานและวิศวกรรมทางการแพทย์ โรงพยาบาลสุรินทร์ เพื่อเปิดสิทธิ์ใหม่อีกครั้ง
+          <span className="font-mono-num">{formatAccountIdentifier(email)}</span>) ยังไม่ได้รับการเปิดใช้งานในระบบ
+          เพื่อความปลอดภัยของข้อมูลเครื่องกำเนิดไฟฟ้าโรงพยาบาลสุรินทร์ กรุณาแจ้งผู้ดูแลระบบกลุ่มงานโครงสร้างพื้นฐานและวิศวกรรมทางการแพทย์ เพื่ออนุมัติและกำหนดระดับสิทธิ์ให้บัญชีนี้ (เมื่ออนุมัติแล้วหน้าจอจะเปิดใช้งานให้อัตโนมัติ)
         </p>
         <button
           type="button"
