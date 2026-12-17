@@ -1,0 +1,547 @@
+{
+  "entities": {
+    "StaffProfile": {
+      "title": "StaffProfile",
+      "description": "Authorized hospital staff or executive profile with RBAC role, account status, and PII isolated to owner/admin.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "role": {
+          "type": "string",
+          "enum": ["viewer", "inspector", "supervisor", "admin"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "suspended"]
+        },
+        "department": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "hospitalId": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "email", "role", "department", "hospitalId", "createdAt", "updatedAt"]
+    },
+    "RoleInvite": {
+      "title": "RoleInvite",
+      "description": "Admin-managed pre-assigned role invitation keyed by sanitized email identifier.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "hospitalId": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "enum": ["viewer", "inspector", "supervisor", "admin"]
+        },
+        "department": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "createdByUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "hospitalId", "email", "displayName", "role", "department", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "Generator": {
+      "title": "Generator",
+      "description": "Backup diesel generator asset registered at Surin Hospital with building location, brand, tank capacity, and latest fuel level.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "hospitalId": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "unitNumber": {
+          "type": "number"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "building": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "powerRating": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "brand": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "tankCapacityLiters": {
+          "type": "number"
+        },
+        "currentFuelLiters": {
+          "type": "number"
+        },
+        "fuelPercent": {
+          "type": "number"
+        },
+        "fuelStatus": {
+          "type": "string",
+          "enum": ["sufficient", "watch", "refill", "urgent", "invalid_data", "pending"]
+        },
+        "machineStatus": {
+          "type": "string",
+          "enum": ["ready", "not_ready", "maintenance"]
+        },
+        "lastCheckedAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "lastInspectorName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "sufficientThreshold": {
+          "type": "number"
+        },
+        "watchThreshold": {
+          "type": "number"
+        },
+        "refillThreshold": {
+          "type": "number"
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "updatedByUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "hospitalId",
+        "unitNumber",
+        "name",
+        "building",
+        "powerRating",
+        "tankCapacityLiters",
+        "currentFuelLiters",
+        "fuelPercent",
+        "fuelStatus",
+        "machineStatus",
+        "lastCheckedAt",
+        "lastInspectorName",
+        "sufficientThreshold",
+        "watchThreshold",
+        "refillThreshold",
+        "notes",
+        "updatedByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "InspectionRecord": {
+      "title": "InspectionRecord",
+      "description": "3-part fuel and safety inspection record for a backup generator.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "hospitalId": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "generatorId": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "generatorName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "building": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "powerRating": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "brand": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "inspectorName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "inspectorUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "inspectionDate": {
+          "type": "string",
+          "maxLength": 20,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "inspectionTime": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^[0-9]{2}:[0-9]{2}$"
+        },
+        "inspectionFrequency": {
+          "type": "string",
+          "enum": ["daily", "weekly", "refill_check"]
+        },
+        "machineStatus": {
+          "type": "string",
+          "enum": ["ready", "not_ready", "maintenance"]
+        },
+        "tankCapacityLiters": {
+          "type": "number"
+        },
+        "remainingFuelLiters": {
+          "type": "number"
+        },
+        "fuelPercent": {
+          "type": "number"
+        },
+        "tankCondition": {
+          "type": "string",
+          "enum": ["normal", "abnormal"]
+        },
+        "leakCheck": {
+          "type": "string",
+          "enum": ["none", "found"]
+        },
+        "gaugeCheck": {
+          "type": "string",
+          "enum": ["normal", "abnormal"]
+        },
+        "pipeJointCheck": {
+          "type": "string",
+          "enum": ["normal", "abnormal"]
+        },
+        "waterContamination": {
+          "type": "string",
+          "enum": ["none", "found", "not_checked"]
+        },
+        "areaCleanliness": {
+          "type": "string",
+          "enum": ["normal", "needs_improvement"]
+        },
+        "fuelStatus": {
+          "type": "string",
+          "enum": ["sufficient", "watch", "refill", "urgent", "invalid_data", "pending"]
+        },
+        "overallResult": {
+          "type": "string",
+          "enum": ["normal", "abnormal"]
+        },
+        "issueDetails": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "correctiveAction": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "photoEvidenceNote": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "photoUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "acknowledgedBy": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "acknowledgedStatus": {
+          "type": "string",
+          "enum": ["pending", "acknowledged"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "hospitalId",
+        "generatorId",
+        "generatorName",
+        "building",
+        "powerRating",
+        "inspectorName",
+        "inspectorUid",
+        "inspectionDate",
+        "inspectionTime",
+        "inspectionFrequency",
+        "machineStatus",
+        "tankCapacityLiters",
+        "remainingFuelLiters",
+        "fuelPercent",
+        "tankCondition",
+        "leakCheck",
+        "gaugeCheck",
+        "pipeJointCheck",
+        "waterContamination",
+        "areaCleanliness",
+        "fuelStatus",
+        "overallResult",
+        "issueDetails",
+        "correctiveAction",
+        "photoEvidenceNote",
+        "photoUrl",
+        "acknowledgedBy",
+        "acknowledgedStatus",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RefillLog": {
+      "title": "RefillLog",
+      "description": "Fuel refill entry linked to a backup generator for executive reports and monthly consumption analysis.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "hospitalId": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "generatorId": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "generatorName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "building": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "refillDate": {
+          "type": "string",
+          "maxLength": 20,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "litersAdded": {
+          "type": "number"
+        },
+        "beforeLiters": {
+          "type": "number"
+        },
+        "afterLiters": {
+          "type": "number"
+        },
+        "recordedByName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "recordedByUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "hospitalId",
+        "generatorId",
+        "generatorName",
+        "building",
+        "refillDate",
+        "litersAdded",
+        "beforeLiters",
+        "afterLiters",
+        "recordedByName",
+        "recordedByUid",
+        "notes",
+        "createdAt"
+      ]
+    },
+    "HospitalSettings": {
+      "title": "HospitalSettings",
+      "description": "Global inspection schedule and fuel threshold configuration for Surin Hospital.",
+      "type": "object",
+      "properties": {
+        "hospitalId": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "hospitalName": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "departmentName": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "inspectionSchedule": {
+          "type": "string",
+          "enum": ["daily", "weekly", "daily_with_weekly_summary"]
+        },
+        "sufficientThreshold": {
+          "type": "number"
+        },
+        "watchThreshold": {
+          "type": "number"
+        },
+        "refillThreshold": {
+          "type": "number"
+        },
+        "alertLineEnabled": {
+          "type": "boolean"
+        },
+        "alertEmailEnabled": {
+          "type": "boolean"
+        },
+        "alertRecipientNote": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "updatedByUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "hospitalId",
+        "hospitalName",
+        "departmentName",
+        "inspectionSchedule",
+        "sufficientThreshold",
+        "watchThreshold",
+        "refillThreshold",
+        "alertLineEnabled",
+        "alertEmailEnabled",
+        "alertRecipientNote",
+        "updatedByUid",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/staff/{userId}": {
+      "schema": { "$ref": "#/entities/StaffProfile" },
+      "description": "Staff user profile documents with RBAC role, active/suspended status, and PII restricted strictly to owner or admin."
+    },
+    "/roleInvites/{inviteId}": {
+      "schema": { "$ref": "#/entities/RoleInvite" },
+      "description": "Admin-managed pre-assigned role invitations matched by verified Google email on first sign-in."
+    },
+    "/generators/{generatorId}": {
+      "schema": { "$ref": "#/entities/Generator" },
+      "description": "Registry of Surin Hospital backup generators with building location, brand, tank capacity, and latest fuel metrics."
+    },
+    "/inspections/{inspectionId}": {
+      "schema": { "$ref": "#/entities/InspectionRecord" },
+      "description": "Immutable daily/weekly 3-part inspection logs submitted by hospital engineering staff."
+    },
+    "/refillLogs/{refillId}": {
+      "schema": { "$ref": "#/entities/RefillLog" },
+      "description": "Fuel replenishment records linked to registered generators."
+    },
+    "/hospitalSettings/{settingId}": {
+      "schema": { "$ref": "#/entities/HospitalSettings" },
+      "description": "Global inspection cadence, alert channels, and default fuel thresholds for Surin Hospital."
+    }
+  }
+}

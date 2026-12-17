@@ -1,0 +1,718 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  Camera,
+  ClipboardCheck,
+  RotateCcw,
+} from 'lucide-react';
+import {
+  calculateFuelMetrics,
+  formatThaiDateTimeNow,
+  FUEL_STATUS_META,
+  INSPECTOR_PRESETS,
+} from '../data/surinGenerators';
+import { NewInspectionPayload } from '../hooks/useFuelSystem';
+import {
+  BinaryCondition,
+  CleanlinessStatus,
+  FIELD_LIMITS,
+  Generator,
+  HospitalSettings,
+  InspectionFrequency,
+  LeakStatus,
+  MachineStatus,
+  WaterContaminationStatus,
+} from '../types/generator';
+
+interface InspectionFormViewProps {
+  generators: Generator[];
+  settings: HospitalSettings;
+  defaultGeneratorId?: string | null;
+  defaultInspectorName?: string;
+  actionBusy: boolean;
+  onSubmit: (payload: NewInspectionPayload) => Promise<boolean>;
+  onCancel: () => void;
+}
+
+export const InspectionFormView: React.FC<InspectionFormViewProps> = ({
+  generators,
+  settings,
+  defaultGeneratorId,
+  defaultInspectorName,
+  actionBusy,
+  onSubmit,
+  onCancel,
+}) => {
+  const initialNow = useMemo(() => formatThaiDateTimeNow(), []);
+  const [generatorId, setGeneratorId] = useState<string>(
+    defaultGeneratorId || generators[0]?.id || 'gen-01'
+  );
+  const [inspectorOption, setInspectorOption] = useState<string>(
+    defaultInspectorName || INSPECTOR_PRESETS[0]
+  );
+  const [customInspector, setCustomInspector] = useState<string>('');
+  const [inspectionDate, setInspectionDate] = useState<string>(initialNow.date);
+  const [inspectionTime, setInspectionTime] = useState<string>(initialNow.time);
+  const [inspectionFrequency, setInspectionFrequency] = useState<InspectionFrequency>('daily');
+  const [machineStatus, setMachineStatus] = useState<MachineStatus>('ready');
+
+  const selectedGenerator = useMemo(
+    () => generators.find((g) => g.id === generatorId) || generators[0],
+    [generators, generatorId]
+  );
+
+  const [remainingInput, setRemainingInput] = useState<string>(
+    selectedGenerator ? String(selectedGenerator.currentFuelLiters) : ''
+  );
+  const [tankCondition, setTankCondition] = useState<BinaryCondition>('normal');
+  const [leakCheck, setLeakCheck] = useState<LeakStatus>('none');
+  const [gaugeCheck, setGaugeCheck] = useState<BinaryCondition>('normal');
+  const [pipeJointCheck, setPipeJointCheck] = useState<BinaryCondition>('normal');
+  const [waterContamination, setWaterContamination] = useState<WaterContaminationStatus>('none');
+  const [areaCleanliness, setAreaCleanliness] = useState<CleanlinessStatus>('normal');
+
+  const [overallResult, setOverallResult] = useState<BinaryCondition>('normal');
+  const [issueDetails, setIssueDetails] = useState<string>('');
+  const [correctiveAction, setCorrectiveAction] = useState<string>('');
+  const [photoUrl, setPhotoUrl] = useState<string>('');
+  const [photoEvidenceNote, setPhotoEvidenceNote] = useState<string>('');
+  const [photoPreviewUrl, setPhotoPreviewUrl] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (defaultGeneratorId) {
+      setGeneratorId(defaultGeneratorId);
+    }
+  }, [defaultGeneratorId]);
+
+  useEffect(() => {
+    if (selectedGenerator) {
+      setRemainingInput(String(selectedGenerator.currentFuelLiters));
+      setMachineStatus(selectedGenerator.machineStatus);
+    }
+  }, [selectedGenerator?.id]);
+
+  const parsedRemaining = remainingInput.trim() === '' ? null : Number(remainingInput);
+
+  const liveCalc = useMemo(() => {
+    if (!selectedGenerator) {
+      return calculateFuelMetrics(null, null);
+    }
+    return calculateFuelMetrics(selectedGenerator.tankCapacityLiters, parsedRemaining, {
+      sufficient: selectedGenerator.sufficientThreshold || settings.sufficientThreshold,
+      watch: selectedGenerator.watchThreshold || settings.watchThreshold,
+      refill: selectedGenerator.refillThreshold || settings.refillThreshold,
+    });
+  }, [selectedGenerator, parsedRemaining, settings]);
+
+  const hasSafetyIssue =
+    tankCondition === 'abnormal' ||
+    leakCheck === 'found' ||
+    gaugeCheck === 'abnormal' ||
+    pipeJointCheck === 'abnormal' ||
+    waterContamination === 'found' ||
+    areaCleanliness === 'needs_improvement' ||
+    machineStatus !== 'ready' ||
+    liveCalc.status === 'urgent' ||
+    liveCalc.status === 'invalid_data';
+
+  useEffect(() => {
+    if (hasSafetyIssue) {
+      setOverallResult('abnormal');
+    } else {
+      setOverallResult('normal');
+    }
+  }, [hasSafetyIssue]);
+
+  const handlePhotoFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (photoPreviewUrl) {
+      URL.revokeObjectURL(photoPreviewUrl);
+    }
+    const objUrl = URL.createObjectURL(file);
+    setPhotoPreviewUrl(objUrl);
+    const sizeKb = Math.round(file.size / 1024);
+    setPhotoEvidenceNote(`แนบภาพถ่าย: ${file.name} (${sizeKb} KB) เมื่อ ${inspectionDate} ${inspectionTime}`);
+  };
+
+  const handleReset = () => {
+    const now = formatThaiDateTimeNow();
+    setInspectionDate(now.date);
+    setInspectionTime(now.time);
+    setTankCondition('normal');
+    setLeakCheck('none');
+    setGaugeCheck('normal');
+    setPipeJointCheck('normal');
+    setWaterContamination('none');
+    setAreaCleanliness('normal');
+    setIssueDetails('');
+    setCorrectiveAction('');
+    setPhotoUrl('');
+    setPhotoEvidenceNote('');
+    if (photoPreviewUrl) {
+      URL.revokeObjectURL(photoPreviewUrl);
+      setPhotoPreviewUrl(null);
+    }
+    setFormError(null);
+  };
+
+  const handleFormSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormError(null);
+
+    const finalInspector =
+      inspectorOption === '__custom__' ? customInspector.trim() : inspectorOption.trim();
+
+    if (!finalInspector) {
+      setFormError('กรุณาระบุชื่อผู้ตรวจสอบ');
+      return;
+    }
+    if (!selectedGenerator) {
+      setFormError('กรุณาเลือกเครื่องกำเนิดไฟฟ้า');
+      return;
+    }
+    if (parsedRemaining === null || Number.isNaN(parsedRemaining) || parsedRemaining < 0) {
+      setFormError('กรุณากรอกปริมาณน้ำมันคงเหลือเป็นตัวเลขที่ถูกต้อง (ลิตร)');
+      return;
+    }
+
+    const ok = await onSubmit({
+      generatorId: selectedGenerator.id,
+      inspectorName: finalInspector,
+      inspectionDate,
+      inspectionTime,
+      inspectionFrequency,
+      machineStatus,
+      remainingFuelLiters: parsedRemaining,
+      tankCondition,
+      leakCheck,
+      gaugeCheck,
+      pipeJointCheck,
+      waterContamination,
+      areaCleanliness,
+      overallResult,
+      issueDetails,
+      correctiveAction,
+      photoEvidenceNote,
+      photoUrl,
+    });
+
+    if (ok) {
+      handleReset();
+      onCancel();
+    }
+  };
+
+  const statusMeta = FUEL_STATUS_META[liveCalc.status];
+
+  const inspectorList = useMemo(() => {
+    const list = [...INSPECTOR_PRESETS];
+    if (defaultInspectorName && !list.includes(defaultInspectorName)) {
+      list.unshift(defaultInspectorName);
+    }
+    return list;
+  }, [defaultInspectorName]);
+
+  const inputClass =
+    'w-full px-3 py-2.5 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:border-accent';
+
+  return (
+    <div className="max-w-4xl mx-auto space-y-6">
+      <div>
+        <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+          แบบฟอร์มตรวจเช็กประจำวัน / ประจำสัปดาห์ · {settings.hospitalName}
+        </p>
+        <h1 className="text-2xl font-semibold text-slate-900 dark:text-slate-100 tracking-tight mt-1">
+          บันทึกการตรวจเช็กปริมาณน้ำมันเชื้อเพลิง (3 ส่วน)
+        </h1>
+      </div>
+
+      {formError && (
+        <div className="bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 rounded-xl px-4 py-3 flex items-center gap-2 text-sm text-red-800 dark:text-red-300">
+          <AlertTriangle className="w-4 h-4 shrink-0" />
+          <span>{formError}</span>
+        </div>
+      )}
+
+      <form onSubmit={handleFormSubmit} className="space-y-6">
+        {/* PART 1: ข้อมูลการตรวจสอบ */}
+        <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-5">
+          <div className="border-b border-slate-200 dark:border-slate-800 pb-3">
+            <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+              ส่วนที่ 1: ข้อมูลการตรวจสอบและเครื่องกำเนิดไฟฟ้า
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              เลือกเครื่องกำเนิดไฟฟ้า ระบบจะแสดงชื่ออาคาร ยี่ห้อ ขนาดเครื่อง และความจุถังน้ำมันโดยอัตโนมัติ
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                ชื่อผู้ตรวจสอบ *
+              </label>
+              <select
+                value={inspectorOption}
+                onChange={(e) => setInspectorOption(e.target.value)}
+                className={inputClass}
+              >
+                {inspectorList.map((name) => (
+                  <option key={name} value={name}>
+                    {name}
+                  </option>
+                ))}
+                <option value="__custom__">ระบุชื่อผู้ตรวจสอบอื่น...</option>
+              </select>
+              {inspectorOption === '__custom__' && (
+                <input
+                  type="text"
+                  maxLength={FIELD_LIMITS.inspectorName}
+                  value={customInspector}
+                  onChange={(e) => setCustomInspector(e.target.value)}
+                  placeholder="พิมพ์ชื่อ-นามสกุลผู้ตรวจสอบ"
+                  className={`mt-2 ${inputClass}`}
+                />
+              )}
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                รอบการตรวจเช็ก *
+              </label>
+              <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
+                {(
+                  [
+                    { value: 'daily', label: 'ประจำวัน' },
+                    { value: 'weekly', label: 'ประจำสัปดาห์' },
+                    { value: 'refill_check', label: 'หลังเติมน้ำมัน' },
+                  ] as { value: InspectionFrequency; label: string }[]
+                ).map((item) => (
+                  <button
+                    key={item.value}
+                    type="button"
+                    onClick={() => setInspectionFrequency(item.value)}
+                    className={`py-2 px-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                      inspectionFrequency === item.value
+                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                วันที่ตรวจสอบ *
+              </label>
+              <input
+                type="date"
+                required
+                value={inspectionDate}
+                onChange={(e) => setInspectionDate(e.target.value)}
+                className={`${inputClass} font-mono-num`}
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                เวลาตรวจสอบ *
+              </label>
+              <input
+                type="time"
+                required
+                value={inspectionTime}
+                onChange={(e) => setInspectionTime(e.target.value)}
+                className={`${inputClass} font-mono-num`}
+              />
+            </div>
+
+            <div className="md:col-span-2">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                เลือกเครื่องกำเนิดไฟฟ้า (เครื่องที่ 1–10) *
+              </label>
+              <select
+                value={generatorId}
+                onChange={(e) => setGeneratorId(e.target.value)}
+                className={inputClass}
+              >
+                {generators.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.name}: {g.brand} {g.powerRating} ({g.building}) — ถังบรรจุ{' '}
+                    {g.tankCapacityLiters.toLocaleString()} ลิตร
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {selectedGenerator && (
+            <div className="bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 rounded-lg p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-sm">
+              <div>
+                <span className="text-xs text-slate-500 dark:text-slate-400 block">
+                  ชื่ออาคาร / สถานที่ตั้ง
+                </span>
+                <span className="font-semibold text-slate-900 dark:text-slate-100">
+                  {selectedGenerator.building}
+                </span>
+              </div>
+              <div>
+                <span className="text-xs text-slate-500 dark:text-slate-400 block">ยี่ห้อเครื่อง</span>
+                <span className="font-semibold text-slate-900 dark:text-slate-100">
+                  {selectedGenerator.brand}
+                </span>
+              </div>
+              <div>
+                <span className="text-xs text-slate-500 dark:text-slate-400 block">
+                  ขนาดเครื่องกำเนิดไฟฟ้า
+                </span>
+                <span className="font-semibold text-slate-900 dark:text-slate-100 font-mono-num">
+                  {selectedGenerator.powerRating}
+                </span>
+              </div>
+              <div>
+                <span className="text-xs text-slate-500 dark:text-slate-400 block">
+                  ความจุถังน้ำมัน (อัตโนมัติ)
+                </span>
+                <span className="font-semibold text-slate-900 dark:text-slate-100 font-mono-num">
+                  {selectedGenerator.tankCapacityLiters.toLocaleString()} ลิตร
+                </span>
+              </div>
+            </div>
+          )}
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+              สถานะเครื่องกำเนิดไฟฟ้า *
+            </label>
+            <div className="grid grid-cols-3 gap-2">
+              {(
+                [
+                  { value: 'ready', label: 'พร้อมใช้งาน' },
+                  { value: 'not_ready', label: 'ไม่พร้อมใช้งาน' },
+                  { value: 'maintenance', label: 'อยู่ระหว่างซ่อม' },
+                ] as { value: MachineStatus; label: string }[]
+              ).map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => setMachineStatus(opt.value)}
+                  className={`py-2.5 px-3 text-sm font-medium rounded-lg border transition-colors ${
+                    machineStatus === opt.value
+                      ? 'btn-accent border-transparent'
+                      : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* PART 2: ตรวจสอบปริมาณน้ำมันและอุปกรณ์ */}
+        <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-5">
+          <div className="border-b border-slate-200 dark:border-slate-800 pb-3">
+            <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+              ส่วนที่ 2: ตรวจสอบปริมาณน้ำมันและสภาพอุปกรณ์
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              กรอกปริมาณน้ำมันคงเหลือเป็นลิตร ระบบจะคำนวณเปอร์เซ็นต์และประเมินสถานะให้อัตโนมัติ
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5 items-start">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                ปริมาณน้ำมันคงเหลือ (ลิตร) *
+              </label>
+              <input
+                type="number"
+                step="any"
+                min={0}
+                max={100000}
+                required
+                value={remainingInput}
+                onChange={(e) => setRemainingInput(e.target.value)}
+                placeholder="เช่น 1170"
+                className="w-full px-3.5 py-3 text-lg font-semibold font-mono-num bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:border-accent"
+              />
+              {liveCalc.isInvalid && liveCalc.reason && (
+                <p className="text-xs text-rose-700 dark:text-rose-400 mt-2 flex items-start gap-1.5">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{liveCalc.reason}</span>
+                </p>
+              )}
+            </div>
+
+            <div className={`border rounded-lg p-4 ${statusMeta.surfaceBg} ${statusMeta.borderColor}`}>
+              <div className="flex items-center justify-between text-xs text-slate-600 dark:text-slate-300">
+                <span>ผลการคำนวณอัตโนมัติ</span>
+                <span className="font-mono-num">
+                  ความจุ {selectedGenerator?.tankCapacityLiters.toLocaleString() || 0} ลิตร
+                </span>
+              </div>
+              <div className="mt-2 flex items-baseline justify-between">
+                <span className={`text-2xl font-semibold font-mono-num ${statusMeta.textColor}`}>
+                  {liveCalc.status === 'pending' ? '—' : `${liveCalc.rawPercent.toFixed(2)}%`}
+                </span>
+                <span className={`text-sm font-semibold ${statusMeta.textColor}`}>
+                  {statusMeta.label}
+                </span>
+              </div>
+              <div className="mt-3 h-2 bg-white/80 dark:bg-slate-900/60 rounded-full overflow-hidden border border-slate-200/60 dark:border-slate-700">
+                <div
+                  className={`h-full rounded-full transition-all duration-150 ${statusMeta.barColor}`}
+                  style={{ width: `${Math.min(100, Math.max(0, liveCalc.percent))}%` }}
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
+            {[
+              {
+                label: 'สภาพถังน้ำมัน',
+                value: tankCondition,
+                setter: (v: string) => setTankCondition(v as BinaryCondition),
+                options: [
+                  { value: 'normal', label: 'ปกติ', danger: false },
+                  { value: 'abnormal', label: 'ผิดปกติ', danger: true },
+                ],
+              },
+              {
+                label: 'ตรวจสอบการรั่วซึม',
+                value: leakCheck,
+                setter: (v: string) => setLeakCheck(v as LeakStatus),
+                options: [
+                  { value: 'none', label: 'ไม่พบ', danger: false },
+                  { value: 'found', label: 'พบ', danger: true },
+                ],
+              },
+              {
+                label: 'ตรวจสอบมาตรวัดน้ำมัน',
+                value: gaugeCheck,
+                setter: (v: string) => setGaugeCheck(v as BinaryCondition),
+                options: [
+                  { value: 'normal', label: 'ปกติ', danger: false },
+                  { value: 'abnormal', label: 'ผิดปกติ', danger: true },
+                ],
+              },
+              {
+                label: 'ตรวจสอบท่อและข้อต่อ',
+                value: pipeJointCheck,
+                setter: (v: string) => setPipeJointCheck(v as BinaryCondition),
+                options: [
+                  { value: 'normal', label: 'ปกติ', danger: false },
+                  { value: 'abnormal', label: 'ผิดปกติ', danger: true },
+                ],
+              },
+              {
+                label: 'น้ำหรือสิ่งปนเปื้อน',
+                value: waterContamination,
+                setter: (v: string) => setWaterContamination(v as WaterContaminationStatus),
+                options: [
+                  { value: 'none', label: 'ไม่พบ', danger: false },
+                  { value: 'found', label: 'พบ', danger: true },
+                  { value: 'not_checked', label: 'ไม่ได้ตรวจ', danger: false },
+                ],
+              },
+              {
+                label: 'ความสะอาดบริเวณถัง',
+                value: areaCleanliness,
+                setter: (v: string) => setAreaCleanliness(v as CleanlinessStatus),
+                options: [
+                  { value: 'normal', label: 'ปกติ', danger: false },
+                  { value: 'needs_improvement', label: 'ต้องปรับปรุง', danger: true },
+                ],
+              },
+            ].map((row) => (
+              <div
+                key={row.label}
+                className="border border-slate-200 dark:border-slate-800 rounded-lg p-3.5 flex items-center justify-between gap-3"
+              >
+                <span className="text-sm font-medium text-slate-800 dark:text-slate-200">
+                  {row.label}
+                </span>
+                <div className="flex gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-lg shrink-0">
+                  {row.options.map((o) => (
+                    <button
+                      key={o.value}
+                      type="button"
+                      onClick={() => row.setter(o.value)}
+                      className={`px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                        row.value === o.value
+                          ? o.danger
+                            ? 'bg-red-600 text-white'
+                            : 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                          : 'text-slate-600 dark:text-slate-400'
+                      }`}
+                    >
+                      {o.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        {/* PART 3: สรุปผลการตรวจสอบ */}
+        <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-5">
+          <div className="border-b border-slate-200 dark:border-slate-800 pb-3">
+            <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+              ส่วนที่ 3: สรุปผลการตรวจสอบและแนบหลักฐาน
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              บันทึกปัญหาที่พบ แนวทางแก้ไข และแนบภาพถ่ายมาตรวัดระดับน้ำมันเป็นหลักฐาน
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                ผลการตรวจสอบโดยรวม
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                {(
+                  [
+                    { value: 'normal', label: 'ปกติ' },
+                    { value: 'abnormal', label: 'ผิดปกติ (ต้องติดตาม)' },
+                  ] as { value: BinaryCondition; label: string }[]
+                ).map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => setOverallResult(opt.value)}
+                    className={`py-2.5 px-3 text-sm font-medium rounded-lg border transition-colors ${
+                      overallResult === opt.value
+                        ? opt.value === 'abnormal'
+                          ? 'bg-red-700 text-white border-red-700'
+                          : 'bg-emerald-700 text-white border-emerald-700'
+                        : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                ลิงก์รูปถ่ายหลักฐาน (Google Drive / รูปภาพ)
+              </label>
+              <input
+                type="url"
+                maxLength={FIELD_LIMITS.photoUrl}
+                value={photoUrl}
+                onChange={(e) => setPhotoUrl(e.target.value)}
+                placeholder="https://drive.google.com/... (ถ้ามี)"
+                className={inputClass}
+              />
+            </div>
+
+            <div className="md:col-span-2">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                แนบภาพถ่ายจากมือถือ / เครื่องคอมพิวเตอร์ (สำหรับตรวจสอบและบันทึกรายละเอียดไฟล์)
+              </label>
+              <div className="flex flex-col sm:flex-row sm:items-center gap-4">
+                <label className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium text-slate-700 dark:text-slate-200 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer whitespace-nowrap w-fit">
+                  <Camera className="w-4 h-4" />
+                  เลือกไฟล์รูปถ่าย
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={handlePhotoFileChange}
+                    className="hidden"
+                  />
+                </label>
+                {photoEvidenceNote && (
+                  <span className="text-xs text-slate-600 dark:text-slate-400">
+                    {photoEvidenceNote}
+                  </span>
+                )}
+              </div>
+              {photoPreviewUrl && (
+                <div className="mt-3">
+                  <img
+                    src={photoPreviewUrl}
+                    alt="ภาพถ่ายหลักฐานการตรวจเช็กน้ำมัน"
+                    referrerPolicy="no-referrer"
+                    className="h-36 w-auto rounded-lg border border-slate-200 dark:border-slate-700 object-cover"
+                  />
+                </div>
+              )}
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                รายละเอียดปัญหาที่พบ ({issueDetails.length}/{FIELD_LIMITS.issueDetails})
+              </label>
+              <textarea
+                rows={3}
+                maxLength={FIELD_LIMITS.issueDetails}
+                value={issueDetails}
+                onChange={(e) => setIssueDetails(e.target.value)}
+                placeholder="ระบุอาการผิดปกติ จุดรั่วซึม หรือหมายเหตุเพิ่มเติม..."
+                className={inputClass}
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                การดำเนินการแก้ไข ({correctiveAction.length}/{FIELD_LIMITS.correctiveAction})
+              </label>
+              <textarea
+                rows={3}
+                maxLength={FIELD_LIMITS.correctiveAction}
+                value={correctiveAction}
+                onChange={(e) => setCorrectiveAction(e.target.value)}
+                placeholder="เช่น แจ้งเติมน้ำมันรอบถัดไป / ปรับตั้งมาตรวัด / ประสานผู้รับเหมา..."
+                className={inputClass}
+              />
+            </div>
+          </div>
+
+          <div className="pt-4 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={handleReset}
+              className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium text-slate-600 dark:text-slate-300 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors"
+            >
+              <RotateCcw className="w-4 h-4" />
+              ล้างข้อมูลฟอร์ม
+            </button>
+
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={onCancel}
+                className="px-4 py-2.5 text-sm font-medium text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100"
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="submit"
+                disabled={actionBusy}
+                className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium rounded-lg btn-accent disabled:opacity-50 transition-colors"
+              >
+                {actionBusy ? (
+                  'กำลังบันทึก...'
+                ) : (
+                  <>
+                    <ClipboardCheck className="w-4 h-4" />
+                    บันทึกผลการตรวจสอบ
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </section>
+      </form>
+    </div>
+  );
+};

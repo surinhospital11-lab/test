@@ -1,0 +1,90 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --accent-bg: #0F3D5E;
+    --accent-bg-hover: #0B2E47;
+    --accent-text: #0F3D5E;
+    --accent-ring: #0F3D5E;
+    --accent-soft-bg: #F0F9FF;
+    --accent-soft-border: #BAE6FD;
+  }
+
+  :root.theme-emerald {
+    --accent-bg: #046C4E;
+    --accent-bg-hover: #03543F;
+    --accent-text: #046C4E;
+    --accent-ring: #046C4E;
+    --accent-soft-bg: #ECFDF5;
+    --accent-soft-border: #A7F3D0;
+  }
+
+  :root.dark {
+    --accent-bg: #0EA5E9;
+    --accent-bg-hover: #0284C7;
+    --accent-text: #38BDF8;
+    --accent-ring: #38BDF8;
+    --accent-soft-bg: rgba(14, 165, 233, 0.12);
+    --accent-soft-border: rgba(56, 189, 248, 0.35);
+  }
+
+  body {
+    font-family: 'IBM Plex Sans Thai', 'Plus Jakarta Sans', sans-serif;
+    background-color: #F8FAFC;
+    color: #0F172A;
+  }
+
+  .dark body {
+    background-color: #0B1120;
+    color: #F1F5F9;
+  }
+
+  .theme-emerald body {
+    background-color: #F4F9F7;
+    color: #0F172A;
+  }
+
+  h1, h2, h3 {
+    font-family: 'Plus Jakarta Sans', 'IBM Plex Sans Thai', sans-serif;
+    text-wrap: balance;
+  }
+}
+
+.font-mono-num {
+  font-family: 'IBM Plex Mono', monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.btn-accent {
+  background-color: var(--accent-bg);
+  color: #FFFFFF;
+}
+
+.btn-accent:hover:not(:disabled) {
+  background-color: var(--accent-bg-hover);
+}
+
+.text-accent {
+  color: var(--accent-text);
+}
+
+.border-accent {
+  border-color: var(--accent-ring);
+}
+
+.bg-accent-soft {
+  background-color: var(--accent-soft-bg);
+}
+
+.border-accent-soft {
+  border-color: var(--accent-soft-border);
+}
+
+@media print {
+  aside,
+  header,
+  .no-print {
+    display: none !important;
+  }
+}

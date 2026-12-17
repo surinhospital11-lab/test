@@ -1,0 +1,1201 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  createUserWithEmailAndPassword,
+  onAuthStateChanged,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut,
+  updateProfile,
+  User,
+} from 'firebase/auth';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  limit,
+  onSnapshot,
+  orderBy,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
+import {
+  auth,
+  db,
+  googleProvider,
+  handleFirestoreError,
+  OperationType,
+} from '../firebase';
+import {
+  BOOTSTRAPPED_ADMIN_EMAIL,
+  calculateFuelMetrics,
+  DEFAULT_HOSPITAL_SETTINGS,
+  formatThaiDateTimeNow,
+  HOSPITAL_ID,
+  INITIAL_SAMPLE_INSPECTIONS,
+  INITIAL_SURIN_GENERATORS,
+} from '../data/surinGenerators';
+import {
+  emailToInviteId,
+  getRolePermissions,
+  normalizeAuthIdentifier,
+} from '../data/roles';
+import {
+  AccountStatus,
+  clampNumber,
+  FIELD_LIMITS,
+  Generator,
+  HospitalSettings,
+  InspectionRecord,
+  RefillLog,
+  RoleInvite,
+  sanitizeText,
+  StaffProfile,
+  StaffRole,
+} from '../types/generator';
+
+export interface NewInspectionPayload {
+  generatorId: string;
+  inspectorName: string;
+  inspectionDate: string;
+  inspectionTime: string;
+  inspectionFrequency: InspectionRecord['inspectionFrequency'];
+  machineStatus: InspectionRecord['machineStatus'];
+  remainingFuelLiters: number;
+  tankCondition: InspectionRecord['tankCondition'];
+  leakCheck: InspectionRecord['leakCheck'];
+  gaugeCheck: InspectionRecord['gaugeCheck'];
+  pipeJointCheck: InspectionRecord['pipeJointCheck'];
+  waterContamination: InspectionRecord['waterContamination'];
+  areaCleanliness: InspectionRecord['areaCleanliness'];
+  overallResult: InspectionRecord['overallResult'];
+  issueDetails: string;
+  correctiveAction: string;
+  photoEvidenceNote: string;
+  photoUrl: string;
+}
+
+export interface NewRefillPayload {
+  generatorId: string;
+  refillDate: string;
+  litersAdded: number;
+  recordedByName: string;
+  notes: string;
+}
+
+export interface GeneratorSpecUpdate {
+  building: string;
+  powerRating: string;
+  brand: string;
+  tankCapacityLiters: number;
+  currentFuelLiters: number;
+  machineStatus: Generator['machineStatus'];
+  sufficientThreshold: number;
+  watchThreshold: number;
+  refillThreshold: number;
+  notes: string;
+}
+
+export function useFuelSystem() {
+  const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [staffProfile, setStaffProfile] = useState<StaffProfile | null>(null);
+  const [staffReady, setStaffReady] = useState(false);
+
+  const [cloudGenerators, setCloudGenerators] = useState<Generator[]>([]);
+  const [cloudInspections, setCloudInspections] = useState<InspectionRecord[]>([]);
+  const [cloudRefills, setCloudRefills] = useState<RefillLog[]>([]);
+  const [cloudSettings, setCloudSettings] = useState<HospitalSettings | null>(null);
+  const [staffList, setStaffList] = useState<StaffProfile[]>([]);
+  const [roleInvites, setRoleInvites] = useState<RoleInvite[]>([]);
+
+  const [localGenerators, setLocalGenerators] = useState<Generator[]>(INITIAL_SURIN_GENERATORS);
+  const [localInspections, setLocalInspections] = useState<InspectionRecord[]>(INITIAL_SAMPLE_INSPECTIONS);
+  const [localRefills, setLocalRefills] = useState<RefillLog[]>([]);
+  const [localSettings, setLocalSettings] = useState<HospitalSettings>(DEFAULT_HOSPITAL_SETTINGS);
+
+  const [loadingCloud, setLoadingCloud] = useState(false);
+  const [hasLoadedCloudGenerators, setHasLoadedCloudGenerators] = useState(false);
+  const [actionBusy, setActionBusy] = useState(false);
+  const [signInBusy, setSignInBusy] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ type: 'success' | 'error' | 'info'; message: string } | null>(null);
+
+  const pendingRegistrationRef = useRef<{ displayName: string; department: string } | null>(null);
+
+  const showToast = useCallback((type: 'success' | 'error' | 'info', message: string) => {
+    setToast({ type, message });
+    window.setTimeout(() => {
+      setToast((prev) => (prev?.message === message ? null : prev));
+    }, 4500);
+  }, []);
+
+  // Auth listener
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
+      setUser(firebaseUser);
+      setAuthReady(true);
+      if (!firebaseUser) {
+        setStaffProfile(null);
+        setStaffReady(false);
+        setCloudGenerators([]);
+        setCloudInspections([]);
+        setCloudRefills([]);
+        setCloudSettings(null);
+        setStaffList([]);
+        setRoleInvites([]);
+        setHasLoadedCloudGenerators(false);
+      }
+    });
+    return unsubscribe;
+  }, []);
+
+  // Ensure signed-in user has a staff profile (respecting pre-assigned roleInvites) and subscribe live to role/status changes
+  useEffect(() => {
+    if (!authReady || !user) return;
+    let active = true;
+    let unsubSelf: (() => void) | null = null;
+
+    const bootstrapStaffProfile = async () => {
+      const staffPath = `staff/${user.uid}`;
+      try {
+        const staffRef = doc(db, 'staff', user.uid);
+        const snap = await getDoc(staffRef);
+        if (!active) return;
+
+        if (!snap.exists()) {
+          const isBootstrappedAdmin =
+            user.emailVerified && user.email === BOOTSTRAPPED_ADMIN_EMAIL;
+
+          const pendingReg = pendingRegistrationRef.current;
+          pendingRegistrationRef.current = null;
+
+          let assignedRole: StaffRole = isBootstrappedAdmin ? 'admin' : 'inspector';
+          let assignedName =
+            pendingReg?.displayName ||
+            user.displayName ||
+            user.email ||
+            'เจ้าหน้าที่ตรวจเช็ก';
+          let assignedDept =
+            pendingReg?.department ||
+            'กลุ่มงานโครงสร้างพื้นฐานและวิศวกรรมทางการแพทย์';
+
+          if (!isBootstrappedAdmin && user.email) {
+            const inviteId = emailToInviteId(user.email);
+            try {
+              const inviteSnap = await getDoc(doc(db, 'roleInvites', inviteId));
+              if (inviteSnap.exists()) {
+                const inv = inviteSnap.data() as RoleInvite;
+                const canClaimRole =
+                  inv.role === 'viewer' || inv.role === 'inspector' || user.emailVerified;
+                if (canClaimRole) {
+                  assignedRole = inv.role;
+                }
+                if (!pendingReg?.displayName && inv.displayName) assignedName = inv.displayName;
+                if (!pendingReg?.department && inv.department) assignedDept = inv.department;
+              }
+            } catch {
+              // No pre-assigned invite available; proceed with default inspector role
+            }
+          }
+
+          const newProfile = {
+            uid: user.uid,
+            displayName: sanitizeText(assignedName, FIELD_LIMITS.inspectorName),
+            email: sanitizeText((user.email || 'staff@surinhospital.go.th').toLowerCase(), 160),
+            role: assignedRole,
+            status: 'active' as AccountStatus,
+            department: sanitizeText(assignedDept, FIELD_LIMITS.department),
+            hospitalId: HOSPITAL_ID,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          };
+
+          await setDoc(staffRef, newProfile);
+          if (!active) return;
+        }
+
+        unsubSelf = onSnapshot(
+          staffRef,
+          (docSnap) => {
+            if (!active) return;
+            if (docSnap.exists()) {
+              const raw = docSnap.data() as StaffProfile;
+              setStaffProfile({
+                ...raw,
+                status: raw.status || 'active',
+              });
+              setStaffReady(true);
+            }
+          },
+          (error) => {
+            handleFirestoreError(error, OperationType.GET, staffPath);
+          }
+        );
+      } catch (error) {
+        handleFirestoreError(error, OperationType.WRITE, staffPath);
+      }
+    };
+
+    void bootstrapStaffProfile();
+    return () => {
+      active = false;
+      if (unsubSelf) unsubSelf();
+    };
+  }, [authReady, user]);
+
+  const isSuspended = Boolean(staffProfile && staffProfile.status === 'suspended');
+
+  const currentRole: StaffRole = useMemo(() => {
+    if (user?.emailVerified && user.email === BOOTSTRAPPED_ADMIN_EMAIL) {
+      return 'admin';
+    }
+    return staffProfile?.role || 'viewer';
+  }, [user, staffProfile]);
+
+  const permissions = useMemo(() => getRolePermissions(currentRole), [currentRole]);
+  const isAdmin = permissions.canManageUsers;
+
+  // Live Firestore subscriptions strictly gated on authReady && user && staffReady && !isSuspended
+  useEffect(() => {
+    if (!authReady || !user || !staffReady || isSuspended) return;
+    setLoadingCloud(true);
+
+    const genPath = 'generators';
+    const genQuery = query(
+      collection(db, genPath),
+      where('hospitalId', '==', HOSPITAL_ID),
+      limit(30)
+    );
+    const unsubGen = onSnapshot(
+      genQuery,
+      (snapshot) => {
+        const rows = snapshot.docs
+          .map((d) => {
+            const raw = d.data() as Generator;
+            const fallback = INITIAL_SURIN_GENERATORS.find((g) => g.id === raw.id);
+            return {
+              ...raw,
+              brand: raw.brand || fallback?.brand || 'ยังไม่ระบุยี่ห้อ',
+            };
+          })
+          .sort((a, b) => a.unitNumber - b.unitNumber);
+        setCloudGenerators(rows);
+        setHasLoadedCloudGenerators(true);
+        setLoadingCloud(false);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, genPath);
+      }
+    );
+
+    const inspPath = 'inspections';
+    const inspQuery = query(
+      collection(db, inspPath),
+      where('hospitalId', '==', HOSPITAL_ID),
+      orderBy('createdAt', 'desc'),
+      limit(100)
+    );
+    const unsubInsp = onSnapshot(
+      inspQuery,
+      (snapshot) => {
+        const rows = snapshot.docs.map((d) => d.data() as InspectionRecord);
+        setCloudInspections(rows);
+      },
+      (error) => {
+        if (error instanceof Error && error.message.includes('index')) {
+          const fallbackQuery = query(
+            collection(db, inspPath),
+            where('hospitalId', '==', HOSPITAL_ID),
+            limit(100)
+          );
+          onSnapshot(
+            fallbackQuery,
+            (snap) => {
+              const rows = snap.docs
+                .map((d) => d.data() as InspectionRecord)
+                .sort((a, b) =>
+                  `${b.inspectionDate} ${b.inspectionTime}`.localeCompare(
+                    `${a.inspectionDate} ${a.inspectionTime}`
+                  )
+                );
+              setCloudInspections(rows);
+            },
+            (err) => handleFirestoreError(err, OperationType.LIST, inspPath)
+          );
+          return;
+        }
+        handleFirestoreError(error, OperationType.LIST, inspPath);
+      }
+    );
+
+    const refillPath = 'refillLogs';
+    const refillQuery = query(
+      collection(db, refillPath),
+      where('hospitalId', '==', HOSPITAL_ID),
+      limit(60)
+    );
+    const unsubRefills = onSnapshot(
+      refillQuery,
+      (snapshot) => {
+        const rows = snapshot.docs
+          .map((d) => d.data() as RefillLog)
+          .sort((a, b) => b.refillDate.localeCompare(a.refillDate));
+        setCloudRefills(rows);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, refillPath);
+      }
+    );
+
+    const settingsPath = `hospitalSettings/${HOSPITAL_ID}`;
+    const unsubSettings = onSnapshot(
+      doc(db, 'hospitalSettings', HOSPITAL_ID),
+      (snap) => {
+        if (snap.exists()) {
+          setCloudSettings(snap.data() as HospitalSettings);
+        }
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.GET, settingsPath);
+      }
+    );
+
+    return () => {
+      unsubGen();
+      unsubInsp();
+      unsubRefills();
+      unsubSettings();
+    };
+  }, [authReady, user, staffReady, isSuspended]);
+
+  // Admin-only live subscriptions to staff directory & roleInvites
+  useEffect(() => {
+    if (!authReady || !user || !staffReady || !isAdmin || isSuspended) {
+      setStaffList([]);
+      setRoleInvites([]);
+      return;
+    }
+
+    const staffQuery = query(
+      collection(db, 'staff'),
+      where('hospitalId', '==', HOSPITAL_ID),
+      limit(100)
+    );
+    const unsubStaff = onSnapshot(
+      staffQuery,
+      (snap) => {
+        const rows = snap.docs
+          .map((d) => {
+            const raw = d.data() as StaffProfile;
+            return { ...raw, status: raw.status || 'active' };
+          })
+          .sort((a, b) => a.email.localeCompare(b.email));
+        setStaffList(rows);
+      },
+      (error) => handleFirestoreError(error, OperationType.LIST, 'staff')
+    );
+
+    const inviteQuery = query(
+      collection(db, 'roleInvites'),
+      where('hospitalId', '==', HOSPITAL_ID),
+      limit(100)
+    );
+    const unsubInvites = onSnapshot(
+      inviteQuery,
+      (snap) => {
+        const rows = snap.docs
+          .map((d) => d.data() as RoleInvite)
+          .sort((a, b) => a.email.localeCompare(b.email));
+        setRoleInvites(rows);
+      },
+      (error) => handleFirestoreError(error, OperationType.LIST, 'roleInvites')
+    );
+
+    return () => {
+      unsubStaff();
+      unsubInvites();
+    };
+  }, [authReady, user, staffReady, isAdmin, isSuspended]);
+
+  const isCloudConnected = Boolean(user && staffReady && !isSuspended);
+  const needsCloudSeed = isCloudConnected && hasLoadedCloudGenerators && cloudGenerators.length === 0;
+
+  const generators = useMemo(() => {
+    if (isCloudConnected && cloudGenerators.length > 0) {
+      return cloudGenerators;
+    }
+    return localGenerators;
+  }, [isCloudConnected, cloudGenerators, localGenerators]);
+
+  const inspections = useMemo(() => {
+    if (isCloudConnected && cloudGenerators.length > 0) {
+      return cloudInspections;
+    }
+    return localInspections;
+  }, [isCloudConnected, cloudGenerators.length, cloudInspections, localInspections]);
+
+  const refills = useMemo(() => {
+    if (isCloudConnected && cloudGenerators.length > 0) {
+      return cloudRefills;
+    }
+    return localRefills;
+  }, [isCloudConnected, cloudGenerators.length, cloudRefills, localRefills]);
+
+  const settings = useMemo(() => {
+    if (isCloudConnected && cloudSettings) {
+      return cloudSettings;
+    }
+    return localSettings;
+  }, [isCloudConnected, cloudSettings, localSettings]);
+
+  const mapFirebaseAuthError = useCallback((error: unknown): string => {
+    const code =
+      typeof error === 'object' && error !== null && 'code' in error
+        ? String((error as { code?: unknown }).code)
+        : '';
+    switch (code) {
+      case 'auth/operation-not-allowed':
+        return 'ยังไม่ได้เปิดใช้งานวิธีเข้าสู่ระบบด้วยอีเมล/รหัสผ่านใน Firebase Console (ไปที่ Authentication → Sign-in method → เปิด Email/Password)';
+      case 'auth/email-already-in-use':
+        return 'ชื่อผู้ใช้หรืออีเมลนี้มีบัญชีในระบบแล้ว กรุณาเข้าสู่ระบบหรือใช้ชื่อผู้ใช้อื่น';
+      case 'auth/invalid-credential':
+      case 'auth/wrong-password':
+      case 'auth/user-not-found':
+        return 'ชื่อผู้ใช้/อีเมล หรือรหัสผ่านไม่ถูกต้อง กรุณาตรวจสอบอีกครั้ง';
+      case 'auth/weak-password':
+        return 'รหัสผ่านต้องมีความยาวอย่างน้อย 6 ตัวอักษร';
+      case 'auth/invalid-email':
+        return 'รูปแบบอีเมลหรือชื่อผู้ใช้ไม่ถูกต้อง';
+      case 'auth/too-many-requests':
+        return 'ลองเข้าสู่ระบบผิดหลายครั้งเกินไป กรุณารอสักครู่แล้วลองใหม่';
+      case 'auth/unauthorized-domain':
+        return 'โดเมนนี้ยังไม่ได้เพิ่มใน Authorized domains ของ Firebase Console (Authentication → Settings → Authorized domains)';
+      case 'auth/popup-closed-by-user':
+        return 'ปิดหน้าต่างเข้าสู่ระบบ Google ก่อนดำเนินการเสร็จสิ้น';
+      default:
+        return 'ไม่สามารถดำเนินการเข้าสู่ระบบได้ กรุณาลองใหม่อีกครั้ง';
+    }
+  }, []);
+
+  const clearAuthError = useCallback(() => {
+    setAuthError(null);
+  }, []);
+
+  const handleSignIn = useCallback(async () => {
+    setSignInBusy(true);
+    setAuthError(null);
+    try {
+      await signInWithPopup(auth, googleProvider);
+      showToast('success', 'เข้าสู่ระบบด้วย Google สำเร็จ');
+    } catch (error) {
+      console.error('Sign-in error:', error);
+      const msg = mapFirebaseAuthError(error);
+      setAuthError(msg);
+      showToast('error', msg);
+    } finally {
+      setSignInBusy(false);
+    }
+  }, [mapFirebaseAuthError, showToast]);
+
+  const handleSignInWithPassword = useCallback(
+    async (identifier: string, password: string) => {
+      setAuthError(null);
+      const normalized = normalizeAuthIdentifier(identifier);
+      if (normalized.error || !normalized.email) {
+        setAuthError(normalized.error || 'กรุณากรอกชื่อผู้ใช้หรืออีเมล');
+        return false;
+      }
+      if (!password || password.length < 6) {
+        setAuthError('กรุณากรอกรหัสผ่านอย่างน้อย 6 ตัวอักษร');
+        return false;
+      }
+
+      setSignInBusy(true);
+      try {
+        await signInWithEmailAndPassword(auth, normalized.email, password);
+        showToast('success', 'เข้าสู่ระบบสำเร็จ กำลังโหลดข้อมูลโรงพยาบาลสุรินทร์');
+        return true;
+      } catch (error) {
+        console.error('Password sign-in error:', error);
+        const msg = mapFirebaseAuthError(error);
+        setAuthError(msg);
+        return false;
+      } finally {
+        setSignInBusy(false);
+      }
+    },
+    [mapFirebaseAuthError, showToast]
+  );
+
+  const handleRegisterWithPassword = useCallback(
+    async (params: {
+      fullName: string;
+      department: string;
+      identifier: string;
+      password: string;
+    }) => {
+      setAuthError(null);
+      const cleanName = sanitizeText(params.fullName, FIELD_LIMITS.inspectorName);
+      const cleanDept = sanitizeText(
+        params.department || 'กลุ่มงานโครงสร้างพื้นฐานและวิศวกรรมทางการแพทย์',
+        FIELD_LIMITS.department
+      );
+      if (!cleanName || cleanName.length < 2) {
+        setAuthError('กรุณากรอกชื่อ-นามสกุลผู้ใช้งาน');
+        return false;
+      }
+      const normalized = normalizeAuthIdentifier(params.identifier);
+      if (normalized.error || !normalized.email) {
+        setAuthError(normalized.error || 'ชื่อผู้ใช้หรืออีเมลไม่ถูกต้อง');
+        return false;
+      }
+      if (!params.password || params.password.length < 6) {
+        setAuthError('รหัสผ่านต้องมีความยาวอย่างน้อย 6 ตัวอักษร');
+        return false;
+      }
+
+      setSignInBusy(true);
+      pendingRegistrationRef.current = {
+        displayName: cleanName,
+        department: cleanDept,
+      };
+      try {
+        const cred = await createUserWithEmailAndPassword(
+          auth,
+          normalized.email,
+          params.password
+        );
+        await updateProfile(cred.user, { displayName: cleanName });
+        showToast('success', 'สมัครใช้งานสำเร็จ เข้าสู่ระบบเรียบร้อยแล้ว');
+        return true;
+      } catch (error) {
+        pendingRegistrationRef.current = null;
+        console.error('Registration error:', error);
+        const msg = mapFirebaseAuthError(error);
+        setAuthError(msg);
+        return false;
+      } finally {
+        setSignInBusy(false);
+      }
+    },
+    [mapFirebaseAuthError, showToast]
+  );
+
+  const handleResetPassword = useCallback(
+    async (identifier: string) => {
+      setAuthError(null);
+      const trimmed = identifier.trim().toLowerCase();
+      if (!trimmed || !trimmed.includes('@')) {
+        setAuthError('การรีเซ็ตรหัสผ่านทางอีเมลใช้ได้เฉพาะบัญชีที่สมัครด้วยอีเมลจริง (หากสมัครด้วยชื่อผู้ใช้ กรุณาติดต่อผู้ดูแลระบบ)');
+        return false;
+      }
+      setSignInBusy(true);
+      try {
+        await sendPasswordResetEmail(auth, trimmed);
+        showToast('success', `ส่งลิงก์ตั้งรหัสผ่านใหม่ไปยัง ${trimmed} แล้ว`);
+        return true;
+      } catch (error) {
+        console.error('Reset password error:', error);
+        const msg = mapFirebaseAuthError(error);
+        setAuthError(msg);
+        return false;
+      } finally {
+        setSignInBusy(false);
+      }
+    },
+    [mapFirebaseAuthError, showToast]
+  );
+
+  const handleSignOut = useCallback(async () => {
+    try {
+      await signOut(auth);
+      setAuthError(null);
+      showToast('info', 'ออกจากระบบแล้ว');
+    } catch (error) {
+      console.error('Sign-out error:', error);
+    }
+  }, [showToast]);
+
+  const seedInitialGenerators = useCallback(async () => {
+    if (!user || !staffReady || !permissions.canSeedDatabase) {
+      showToast('error', 'เฉพาะผู้ดูแลระบบ (Admin) เท่านั้นที่นำเข้าทะเบียนตั้งต้นได้');
+      return;
+    }
+    setActionBusy(true);
+    try {
+      const batch = writeBatch(db);
+      for (const gen of INITIAL_SURIN_GENERATORS) {
+        const ref = doc(db, 'generators', gen.id);
+        batch.set(ref, {
+          ...gen,
+          updatedByUid: user.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      const settingsRef = doc(db, 'hospitalSettings', HOSPITAL_ID);
+      batch.set(settingsRef, {
+        ...DEFAULT_HOSPITAL_SETTINGS,
+        updatedByUid: user.uid,
+        updatedAt: serverTimestamp(),
+      });
+      await batch.commit();
+      showToast('success', 'นำเข้าทะเบียนเครื่องกำเนิดไฟฟ้าทั้ง 10 เครื่องลงฐานข้อมูลเรียบร้อยแล้ว');
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, 'generators');
+    } finally {
+      setActionBusy(false);
+    }
+  }, [user, staffReady, permissions.canSeedDatabase, showToast]);
+
+  const submitInspection = useCallback(
+    async (payload: NewInspectionPayload) => {
+      if (!permissions.canInspect) {
+        showToast('error', 'บัญชีของคุณไม่มีสิทธิ์บันทึกการตรวจเช็ก (สิทธิ์ผู้ดูรายงานเท่านั้น)');
+        return false;
+      }
+
+      const targetGen = generators.find((g) => g.id === payload.generatorId);
+      if (!targetGen) {
+        showToast('error', 'ไม่พบข้อมูลเครื่องกำเนิดไฟฟ้าที่เลือก');
+        return false;
+      }
+
+      const safeRemaining = clampNumber(payload.remainingFuelLiters, 0, 100000);
+      const calc = calculateFuelMetrics(targetGen.tankCapacityLiters, safeRemaining, {
+        sufficient: targetGen.sufficientThreshold || settings.sufficientThreshold,
+        watch: targetGen.watchThreshold || settings.watchThreshold,
+        refill: targetGen.refillThreshold || settings.refillThreshold,
+      });
+
+      const id = `insp-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      const checkedDisplay = `${Number(payload.inspectionDate.slice(8, 10))}/${Number(
+        payload.inspectionDate.slice(5, 7)
+      )}/${payload.inspectionDate.slice(0, 4)}, ${payload.inspectionTime}:00`;
+
+      const recordBase: InspectionRecord = {
+        id,
+        hospitalId: HOSPITAL_ID,
+        generatorId: targetGen.id,
+        generatorName: sanitizeText(targetGen.name, FIELD_LIMITS.name),
+        building: sanitizeText(targetGen.building, FIELD_LIMITS.building),
+        powerRating: sanitizeText(targetGen.powerRating, FIELD_LIMITS.powerRating),
+        brand: sanitizeText(targetGen.brand || 'ยังไม่ระบุยี่ห้อ', FIELD_LIMITS.brand),
+        inspectorName: sanitizeText(payload.inspectorName, FIELD_LIMITS.inspectorName),
+        inspectorUid: user?.uid || 'local-preview',
+        inspectionDate: payload.inspectionDate,
+        inspectionTime: payload.inspectionTime,
+        inspectionFrequency: payload.inspectionFrequency,
+        machineStatus: payload.machineStatus,
+        tankCapacityLiters: targetGen.tankCapacityLiters,
+        remainingFuelLiters: safeRemaining,
+        fuelPercent: calc.percent,
+        tankCondition: payload.tankCondition,
+        leakCheck: payload.leakCheck,
+        gaugeCheck: payload.gaugeCheck,
+        pipeJointCheck: payload.pipeJointCheck,
+        waterContamination: payload.waterContamination,
+        areaCleanliness: payload.areaCleanliness,
+        fuelStatus: calc.status,
+        overallResult: payload.overallResult,
+        issueDetails: sanitizeText(payload.issueDetails, FIELD_LIMITS.issueDetails),
+        correctiveAction: sanitizeText(payload.correctiveAction, FIELD_LIMITS.correctiveAction),
+        photoEvidenceNote: sanitizeText(payload.photoEvidenceNote, FIELD_LIMITS.photoEvidenceNote),
+        photoUrl: sanitizeText(payload.photoUrl, FIELD_LIMITS.photoUrl),
+        acknowledgedBy: '',
+        acknowledgedStatus: 'pending',
+      };
+
+      if (isCloudConnected && cloudGenerators.length > 0 && user) {
+        setActionBusy(true);
+        try {
+          const batch = writeBatch(db);
+          const inspRef = doc(db, 'inspections', id);
+          batch.set(inspRef, {
+            ...recordBase,
+            inspectorUid: user.uid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+
+          const genRef = doc(db, 'generators', targetGen.id);
+          batch.update(genRef, {
+            currentFuelLiters: safeRemaining,
+            fuelPercent: calc.percent,
+            fuelStatus: calc.status,
+            machineStatus: payload.machineStatus,
+            lastCheckedAt: sanitizeText(checkedDisplay, FIELD_LIMITS.lastCheckedAt),
+            lastInspectorName: sanitizeText(payload.inspectorName, FIELD_LIMITS.inspectorName),
+            notes: sanitizeText(
+              payload.issueDetails || targetGen.notes || 'ตรวจเช็กตามรอบปกติ',
+              FIELD_LIMITS.notes
+            ),
+            updatedByUid: user.uid,
+            updatedAt: serverTimestamp(),
+          });
+
+          await batch.commit();
+          showToast(
+            'success',
+            `บันทึกผลตรวจ ${targetGen.name} (${targetGen.building}) ลงฐานข้อมูลแล้ว — คงเหลือ ${calc.percent}%`
+          );
+          return true;
+        } catch (error) {
+          handleFirestoreError(error, OperationType.WRITE, `inspections/${id}`);
+        } finally {
+          setActionBusy(false);
+        }
+      }
+
+      setLocalInspections((prev) => [recordBase, ...prev]);
+      setLocalGenerators((prev) =>
+        prev.map((g) =>
+          g.id === targetGen.id
+            ? {
+                ...g,
+                currentFuelLiters: safeRemaining,
+                fuelPercent: calc.percent,
+                fuelStatus: calc.status,
+                machineStatus: payload.machineStatus,
+                lastCheckedAt: checkedDisplay,
+                lastInspectorName: recordBase.inspectorName,
+                notes: recordBase.issueDetails || g.notes,
+              }
+            : g
+        )
+      );
+      showToast(
+        'info',
+        `บันทึกผลตรวจ ${targetGen.name} ชั่วคราวแล้ว (กรุณานำเข้าทะเบียนตั้งต้น 10 เครื่องลงฐานข้อมูลเพื่อบันทึกถาวร)`
+      );
+      return true;
+    },
+    [permissions.canInspect, generators, settings, user, isCloudConnected, cloudGenerators.length, showToast]
+  );
+
+  const recordRefill = useCallback(
+    async (payload: NewRefillPayload) => {
+      if (!permissions.canRefill) {
+        showToast('error', 'บัญชีของคุณไม่มีสิทธิ์บันทึกการเติมน้ำมัน');
+        return false;
+      }
+
+      const targetGen = generators.find((g) => g.id === payload.generatorId);
+      if (!targetGen) return false;
+
+      const added = clampNumber(payload.litersAdded, 1, 50000);
+      const beforeLiters = targetGen.currentFuelLiters;
+      const afterLiters = clampNumber(beforeLiters + added, 0, 100000);
+      const calc = calculateFuelMetrics(targetGen.tankCapacityLiters, afterLiters, {
+        sufficient: targetGen.sufficientThreshold || settings.sufficientThreshold,
+        watch: targetGen.watchThreshold || settings.watchThreshold,
+        refill: targetGen.refillThreshold || settings.refillThreshold,
+      });
+
+      const id = `refill-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const nowDisplay = formatThaiDateTimeNow().display;
+
+      const refillDoc: RefillLog = {
+        id,
+        hospitalId: HOSPITAL_ID,
+        generatorId: targetGen.id,
+        generatorName: sanitizeText(targetGen.name, FIELD_LIMITS.name),
+        building: sanitizeText(targetGen.building, FIELD_LIMITS.building),
+        refillDate: payload.refillDate,
+        litersAdded: added,
+        beforeLiters,
+        afterLiters,
+        recordedByName: sanitizeText(payload.recordedByName, FIELD_LIMITS.inspectorName),
+        recordedByUid: user?.uid || 'local-preview',
+        notes: sanitizeText(payload.notes, FIELD_LIMITS.notes),
+      };
+
+      if (isCloudConnected && cloudGenerators.length > 0 && user) {
+        setActionBusy(true);
+        try {
+          const batch = writeBatch(db);
+          batch.set(doc(db, 'refillLogs', id), {
+            ...refillDoc,
+            recordedByUid: user.uid,
+            createdAt: serverTimestamp(),
+          });
+          batch.update(doc(db, 'generators', targetGen.id), {
+            currentFuelLiters: afterLiters,
+            fuelPercent: calc.percent,
+            fuelStatus: calc.status,
+            lastCheckedAt: nowDisplay,
+            lastInspectorName: refillDoc.recordedByName,
+            notes: sanitizeText(
+              `เติมน้ำมันเพิ่ม ${added.toLocaleString()} ลิตร (${payload.refillDate})`,
+              FIELD_LIMITS.notes
+            ),
+            updatedByUid: user.uid,
+            updatedAt: serverTimestamp(),
+          });
+          await batch.commit();
+          showToast('success', `บันทึกการเติมน้ำมัน ${targetGen.name} +${added.toLocaleString()} ลิตร เรียบร้อย`);
+          return true;
+        } catch (error) {
+          handleFirestoreError(error, OperationType.WRITE, `refillLogs/${id}`);
+        } finally {
+          setActionBusy(false);
+        }
+      }
+
+      setLocalRefills((prev) => [refillDoc, ...prev]);
+      setLocalGenerators((prev) =>
+        prev.map((g) =>
+          g.id === targetGen.id
+            ? {
+                ...g,
+                currentFuelLiters: afterLiters,
+                fuelPercent: calc.percent,
+                fuelStatus: calc.status,
+                lastCheckedAt: nowDisplay,
+                lastInspectorName: refillDoc.recordedByName,
+              }
+            : g
+        )
+      );
+      showToast('info', `บันทึกการเติมน้ำมัน ${targetGen.name} ชั่วคราวแล้ว`);
+      return true;
+    },
+    [permissions.canRefill, generators, settings, user, isCloudConnected, cloudGenerators.length, showToast]
+  );
+
+  const updateGeneratorSpec = useCallback(
+    async (generatorId: string, updates: GeneratorSpecUpdate) => {
+      if (!permissions.canEditSpecs) {
+        showToast('error', 'เฉพาะผู้ดูแลระบบ (Admin) เท่านั้นที่แก้ไขสเปกความจุถัง ยี่ห้อ และชื่ออาคารได้');
+        return false;
+      }
+
+      const targetGen = generators.find((g) => g.id === generatorId);
+      if (!targetGen) return false;
+
+      const safeCap = clampNumber(updates.tankCapacityLiters, 1, 100000);
+      const safeFuel = clampNumber(updates.currentFuelLiters, 0, 100000);
+      const calc = calculateFuelMetrics(safeCap, safeFuel, {
+        sufficient: updates.sufficientThreshold,
+        watch: updates.watchThreshold,
+        refill: updates.refillThreshold,
+      });
+
+      const nowDisplay = formatThaiDateTimeNow().display;
+
+      if (isCloudConnected && cloudGenerators.length > 0 && user) {
+        setActionBusy(true);
+        try {
+          await updateDoc(doc(db, 'generators', generatorId), {
+            building: sanitizeText(updates.building, FIELD_LIMITS.building),
+            powerRating: sanitizeText(updates.powerRating, FIELD_LIMITS.powerRating),
+            brand: sanitizeText(updates.brand || 'ยังไม่ระบุยี่ห้อ', FIELD_LIMITS.brand),
+            tankCapacityLiters: safeCap,
+            currentFuelLiters: safeFuel,
+            fuelPercent: calc.percent,
+            fuelStatus: calc.status,
+            machineStatus: updates.machineStatus,
+            lastCheckedAt: nowDisplay,
+            lastInspectorName: sanitizeText(
+              staffProfile?.displayName || user.displayName || 'ผู้ดูแลระบบ',
+              FIELD_LIMITS.inspectorName
+            ),
+            sufficientThreshold: clampNumber(updates.sufficientThreshold, 1, 100),
+            watchThreshold: clampNumber(updates.watchThreshold, 1, updates.sufficientThreshold - 1),
+            refillThreshold: clampNumber(updates.refillThreshold, 1, updates.watchThreshold - 1),
+            notes: sanitizeText(updates.notes, FIELD_LIMITS.notes),
+            updatedByUid: user.uid,
+            updatedAt: serverTimestamp(),
+          });
+          showToast('success', `อัปเดตข้อมูลทะเบียน ${targetGen.name} เรียบร้อยแล้ว`);
+          return true;
+        } catch (error) {
+          handleFirestoreError(error, OperationType.UPDATE, `generators/${generatorId}`);
+        } finally {
+          setActionBusy(false);
+        }
+      }
+
+      setLocalGenerators((prev) =>
+        prev.map((g) =>
+          g.id === generatorId
+            ? {
+                ...g,
+                building: sanitizeText(updates.building, FIELD_LIMITS.building),
+                powerRating: sanitizeText(updates.powerRating, FIELD_LIMITS.powerRating),
+                brand: sanitizeText(updates.brand || 'ยังไม่ระบุยี่ห้อ', FIELD_LIMITS.brand),
+                tankCapacityLiters: safeCap,
+                currentFuelLiters: safeFuel,
+                fuelPercent: calc.percent,
+                fuelStatus: calc.status,
+                machineStatus: updates.machineStatus,
+                lastCheckedAt: nowDisplay,
+                sufficientThreshold: updates.sufficientThreshold,
+                watchThreshold: updates.watchThreshold,
+                refillThreshold: updates.refillThreshold,
+                notes: sanitizeText(updates.notes, FIELD_LIMITS.notes),
+              }
+            : g
+        )
+      );
+      showToast('info', `อัปเดตข้อมูล ${targetGen.name} ชั่วคราวแล้ว`);
+      return true;
+    },
+    [permissions.canEditSpecs, generators, isCloudConnected, cloudGenerators.length, user, staffProfile, showToast]
+  );
+
+  const acknowledgeInspection = useCallback(
+    async (inspectionId: string, supervisorName: string) => {
+      if (!permissions.canAcknowledge) {
+        showToast('error', 'เฉพาะหัวหน้างาน (Supervisor) หรือผู้ดูแลระบบ (Admin) เท่านั้นที่ลงชื่อรับทราบผลได้');
+        return false;
+      }
+
+      const safeName = sanitizeText(
+        supervisorName || staffProfile?.displayName || 'หัวหน้ากลุ่มงานโครงสร้างพื้นฐานฯ',
+        FIELD_LIMITS.acknowledgedBy
+      );
+
+      if (isCloudConnected && cloudGenerators.length > 0 && user) {
+        setActionBusy(true);
+        try {
+          await updateDoc(doc(db, 'inspections', inspectionId), {
+            acknowledgedBy: safeName,
+            acknowledgedStatus: 'acknowledged',
+            updatedAt: serverTimestamp(),
+          });
+          showToast('success', 'ลงชื่อรับทราบผลการตรวจสอบเรียบร้อยแล้ว');
+          return true;
+        } catch (error) {
+          handleFirestoreError(error, OperationType.UPDATE, `inspections/${inspectionId}`);
+        } finally {
+          setActionBusy(false);
+        }
+      }
+
+      setLocalInspections((prev) =>
+        prev.map((item) =>
+          item.id === inspectionId
+            ? { ...item, acknowledgedBy: safeName, acknowledgedStatus: 'acknowledged' }
+            : item
+        )
+      );
+      showToast('info', 'บันทึกการรับทราบผลชั่วคราวแล้ว');
+      return true;
+    },
+    [permissions.canAcknowledge, staffProfile?.displayName, isCloudConnected, cloudGenerators.length, user, showToast]
+  );
+
+  const saveHospitalSettings = useCallback(
+    async (next: Omit<HospitalSettings, 'updatedByUid' | 'updatedAt'>) => {
+      if (!permissions.canEditSettings) {
+        showToast('error', 'เฉพาะหัวหน้างาน (Supervisor) หรือผู้ดูแลระบบ (Admin) เท่านั้นที่แก้ไขการตั้งค่าได้');
+        return false;
+      }
+
+      if (isCloudConnected && user) {
+        setActionBusy(true);
+        try {
+          const ref = doc(db, 'hospitalSettings', HOSPITAL_ID);
+          const payload = {
+            hospitalId: HOSPITAL_ID,
+            hospitalName: sanitizeText(next.hospitalName, FIELD_LIMITS.hospitalName),
+            departmentName: sanitizeText(next.departmentName, FIELD_LIMITS.departmentName),
+            inspectionSchedule: next.inspectionSchedule,
+            sufficientThreshold: clampNumber(next.sufficientThreshold, 10, 99),
+            watchThreshold: clampNumber(next.watchThreshold, 5, next.sufficientThreshold - 1),
+            refillThreshold: clampNumber(next.refillThreshold, 1, next.watchThreshold - 1),
+            alertLineEnabled: Boolean(next.alertLineEnabled),
+            alertEmailEnabled: Boolean(next.alertEmailEnabled),
+            alertRecipientNote: sanitizeText(next.alertRecipientNote, FIELD_LIMITS.alertRecipientNote),
+            updatedByUid: user.uid,
+            updatedAt: serverTimestamp(),
+          };
+          await setDoc(ref, payload, { merge: false });
+          showToast('success', 'บันทึกการตั้งค่ารอบตรวจเช็กและเกณฑ์แจ้งเตือนแล้ว');
+          return true;
+        } catch (error) {
+          handleFirestoreError(error, OperationType.WRITE, `hospitalSettings/${HOSPITAL_ID}`);
+        } finally {
+          setActionBusy(false);
+        }
+      }
+
+      setLocalSettings({ ...next, updatedByUid: 'local' });
+      return true;
+    },
+    [permissions.canEditSettings, isCloudConnected, user, showToast]
+  );
+
+  const updateOwnProfile = useCallback(
+    async (displayName: string, department: string) => {
+      if (!user || !staffReady) return false;
+      setActionBusy(true);
+      try {
+        await updateDoc(doc(db, 'staff', user.uid), {
+          displayName: sanitizeText(displayName, FIELD_LIMITS.inspectorName),
+          department: sanitizeText(department, FIELD_LIMITS.department),
+          updatedAt: serverTimestamp(),
+        });
+        showToast('success', 'อัปเดตข้อมูลส่วนตัวเรียบร้อยแล้ว');
+        return true;
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, `staff/${user.uid}`);
+      } finally {
+        setActionBusy(false);
+      }
+    },
+    [user, staffReady, showToast]
+  );
+
+  const updateStaffRoleAndStatus = useCallback(
+    async (
+      targetUid: string,
+      role: StaffRole,
+      status: AccountStatus,
+      displayName: string,
+      department: string
+    ) => {
+      if (!user || !isAdmin) {
+        showToast('error', 'เฉพาะผู้ดูแลระบบ (Admin) เท่านั้นที่ปรับเปลี่ยนสิทธิ์ผู้ใช้งานได้');
+        return false;
+      }
+      if (targetUid === user.uid) {
+        showToast('error', 'ไม่สามารถลดสิทธิ์หรือระงับบัญชีของตนเองได้');
+        return false;
+      }
+      setActionBusy(true);
+      try {
+        await updateDoc(doc(db, 'staff', targetUid), {
+          displayName: sanitizeText(displayName, FIELD_LIMITS.inspectorName),
+          department: sanitizeText(department, FIELD_LIMITS.department),
+          role,
+          status,
+          updatedAt: serverTimestamp(),
+        });
+        showToast('success', 'อัปเดตสิทธิ์และสถานะบัญชีผู้ใช้งานเรียบร้อยแล้ว');
+        return true;
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, `staff/${targetUid}`);
+      } finally {
+        setActionBusy(false);
+      }
+    },
+    [user, isAdmin, showToast]
+  );
+
+  const upsertRoleInvite = useCallback(
+    async (emailOrUsername: string, displayName: string, role: StaffRole, department: string) => {
+      if (!user || !isAdmin) {
+        showToast('error', 'เฉพาะผู้ดูแลระบบ (Admin) เท่านั้นที่กำหนดสิทธิ์ล่วงหน้าได้');
+        return false;
+      }
+      const normalized = normalizeAuthIdentifier(emailOrUsername);
+      if (normalized.error || !normalized.email) {
+        showToast('error', normalized.error || 'รูปแบบอีเมลหรือชื่อผู้ใช้ไม่ถูกต้อง');
+        return false;
+      }
+      const normalizedEmail = normalized.email.slice(0, 160);
+      const inviteId = emailToInviteId(normalizedEmail);
+      if (!inviteId) {
+        showToast('error', 'รูปแบบอีเมลหรือชื่อผู้ใช้ไม่ถูกต้อง');
+        return false;
+      }
+      setActionBusy(true);
+      try {
+        const ref = doc(db, 'roleInvites', inviteId);
+        const existing = await getDoc(ref);
+        if (existing.exists()) {
+          await updateDoc(ref, {
+            displayName: sanitizeText(displayName, FIELD_LIMITS.inspectorName),
+            role,
+            department: sanitizeText(department, FIELD_LIMITS.department),
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          await setDoc(ref, {
+            id: inviteId,
+            hospitalId: HOSPITAL_ID,
+            email: normalizedEmail,
+            displayName: sanitizeText(displayName, FIELD_LIMITS.inspectorName),
+            role,
+            department: sanitizeText(department, FIELD_LIMITS.department),
+            createdByUid: user.uid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+        showToast('success', `บันทึกการกำหนดสิทธิ์ล่วงหน้าให้ ${normalizedEmail} แล้ว`);
+        return true;
+      } catch (error) {
+        handleFirestoreError(error, OperationType.WRITE, `roleInvites/${inviteId}`);
+      } finally {
+        setActionBusy(false);
+      }
+    },
+    [user, isAdmin, showToast]
+  );
+
+  const deleteRoleInvite = useCallback(
+    async (inviteId: string) => {
+      if (!user || !isAdmin) return false;
+      setActionBusy(true);
+      try {
+        await deleteDoc(doc(db, 'roleInvites', inviteId));
+        showToast('info', 'ลบรายการกำหนดสิทธิ์ล่วงหน้าแล้ว');
+        return true;
+      } catch (error) {
+        handleFirestoreError(error, OperationType.DELETE, `roleInvites/${inviteId}`);
+      } finally {
+        setActionBusy(false);
+      }
+    },
+    [user, isAdmin, showToast]
+  );
+
+  return {
+    user,
+    authReady,
+    staffProfile,
+    staffReady,
+    currentRole,
+    permissions,
+    isAdmin,
+    isSuspended,
+    isCloudConnected,
+    needsCloudSeed,
+    loadingCloud,
+    actionBusy,
+    signInBusy,
+    authError,
+    toast,
+    generators,
+    inspections,
+    refills,
+    settings,
+    staffList,
+    roleInvites,
+    clearAuthError,
+    handleSignIn,
+    handleSignInWithPassword,
+    handleRegisterWithPassword,
+    handleResetPassword,
+    handleSignOut,
+    seedInitialGenerators,
+    submitInspection,
+    recordRefill,
+    updateGeneratorSpec,
+    acknowledgeInspection,
+    saveHospitalSettings,
+    updateOwnProfile,
+    updateStaffRoleAndStatus,
+    upsertRoleInvite,
+    deleteRoleInvite,
+  };
+}
