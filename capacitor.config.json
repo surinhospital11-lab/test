@@ -1,0 +1,12 @@
+{
+  "appId": "th.go.surinhospital.generator",
+  "appName": "รพ.สุรินทร์ ไฟสำรอง",
+  "webDir": "dist",
+  "bundledWebRuntime": false,
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "allowMixedContent": true
+  }
+}

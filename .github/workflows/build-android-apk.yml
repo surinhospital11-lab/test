@@ -1,0 +1,111 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: ['main', 'master']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: 'android-apk'
+  cancel-in-progress: true
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Install web dependencies
+        run: npm install --legacy-peer-deps --no-audit --no-fund
+
+      - name: Build web application
+        run: npm run build
+
+      - name: Install Capacitor Android tooling
+        run: npm install --no-save --legacy-peer-deps --no-audit --no-fund @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
+
+      - name: Initialize Android project
+        run: |
+          rm -rf android
+          npx cap add android
+          npx cap sync android
+
+      - name: Configure Android camera permissions and app icons
+        run: |
+          python3 - <<'PY'
+          import os, shutil
+
+          manifest_path = 'android/app/src/main/AndroidManifest.xml'
+          with open(manifest_path, 'r', encoding='utf-8') as f:
+              xml = f.read()
+
+          perms = [
+              '<uses-permission android:name="android.permission.CAMERA" />',
+              '<uses-feature android:name="android.hardware.camera" android:required="false" />',
+          ]
+          for p in perms:
+              if p not in xml:
+                  xml = xml.replace('<uses-permission android:name="android.permission.INTERNET" />',
+                                    '<uses-permission android:name="android.permission.INTERNET" />\n    ' + p)
+          with open(manifest_path, 'w', encoding='utf-8') as f:
+              f.write(xml)
+
+          icon_512 = 'public/pwa-512x512.png'
+          icon_192 = 'public/pwa-192x192.png'
+          res_dir = 'android/app/src/main/res'
+          for folder in ['mipmap-mdpi', 'mipmap-hdpi', 'mipmap-xhdpi', 'mipmap-xxhdpi', 'mipmap-xxxhdpi']:
+              target_dir = os.path.join(res_dir, folder)
+              if os.path.isdir(target_dir):
+                  src = icon_512 if 'xx' in folder else icon_192
+                  if os.path.exists(src):
+                      shutil.copyfile(src, os.path.join(target_dir, 'ic_launcher.png'))
+                      shutil.copyfile(src, os.path.join(target_dir, 'ic_launcher_round.png'))
+                      shutil.copyfile(src, os.path.join(target_dir, 'ic_launcher_foreground.png'))
+          PY
+
+      - name: Build Android APK
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Prepare APK output
+        run: |
+          mkdir -p release
+          cp android/app/build/outputs/apk/debug/app-debug.apk release/SurinHospital-Generator.apk
+          ls -lh release/SurinHospital-Generator.apk
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SurinHospital-Generator-APK
+          path: release/SurinHospital-Generator.apk
+          retention-days: 90
+
+      - name: Publish APK to GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view v1.0-apk >/dev/null 2>&1; then
+            gh release upload v1.0-apk release/SurinHospital-Generator.apk --clobber
+          else
+            gh release create v1.0-apk release/SurinHospital-Generator.apk \
+              --title "Surin Hospital Generator Monitor (Android APK)" \
+              --notes "ไฟล์ติดตั้งแอป Android (.apk) ระบบตรวจเช็กน้ำมันเชื้อเพลิงและเครื่องกำเนิดไฟฟ้าสำรอง โรงพยาบาลสุรินทร์ — อัปเดตอัตโนมัติเมื่อมีการปรับปรุงระบบ" \
+              --latest
+          fi

@@ -18,6 +18,7 @@ import { DashboardView } from './components/DashboardView';
 import { HistoryView } from './components/HistoryView';
 import { InspectionFormView } from './components/InspectionFormView';
 import { LoginView, SuspendedView } from './components/LoginView';
+import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallControls';
 import { RegistryView } from './components/RegistryView';
 import { ReportsAndSheetsView } from './components/ReportsAndSheetsView';
 import { UsersPermissionsView } from './components/UsersPermissionsView';
@@ -200,6 +201,7 @@ export default function App() {
           busy={system.signInBusy}
         />
         {renderToast()}
+        <OfflineIndicator />
       </>
     );
   }
@@ -290,6 +292,7 @@ export default function App() {
         </nav>
 
         <div className="p-4 border-t border-slate-200 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-400 space-y-4">
+          <PWAInstallButton />
           {renderThemeSelector()}
 
           <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
@@ -367,6 +370,7 @@ export default function App() {
               })}
             </nav>
             <div className="p-4 border-t border-slate-200 dark:border-slate-800 space-y-4">
+              <PWAInstallButton />
               {renderThemeSelector()}
               <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2.5 text-xs">
                 <div className="min-w-0">
@@ -522,6 +526,7 @@ export default function App() {
       </div>
 
       {renderToast()}
+      <OfflineIndicator />
     </div>
   );
 }

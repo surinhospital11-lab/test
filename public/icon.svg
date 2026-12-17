@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <rect width="512" height="512" rx="112" fill="#0F766E"/>
+  <rect x="24" y="24" width="464" height="464" rx="92" stroke="#5EEAD4" stroke-opacity="0.28" stroke-width="8"/>
+  <!-- Hospital Cross Subtle Top-Right Badge -->
+  <rect x="356" y="76" width="80" height="80" rx="22" fill="#134E4A"/>
+  <path d="M396 94V138M374 116H418" stroke="#5EEAD4" stroke-width="14" stroke-linecap="round"/>
+  <!-- Fuel Dispenser / Generator Body -->
+  <rect x="116" y="132" width="196" height="260" rx="28" fill="#FFFFFF"/>
+  <rect x="148" y="168" width="132" height="86" rx="14" fill="#0F766E"/>
+  <!-- Lightning Bolt inside screen -->
+  <path d="M222 180L192 216H214L206 242L236 206H214L222 180Z" fill="#FDE047"/>
+  <!-- Fuel Level Gauge Bars -->
+  <rect x="148" y="278" width="132" height="18" rx="9" fill="#CCFBF1"/>
+  <rect x="148" y="278" width="102" height="18" rx="9" fill="#10B981"/>
+  <rect x="148" y="314" width="132" height="18" rx="9" fill="#E2E8F0"/>
+  <rect x="148" y="314" width="76" height="18" rx="9" fill="#0F766E"/>
+  <!-- Base Pedestal -->
+  <rect x="96" y="384" width="236" height="28" rx="14" fill="#CCFBF1"/>
+  <!-- Fuel Nozzle Hose -->
+  <path d="M312 224H344C361.673 224 376 238.327 376 256V324C376 341.673 390.327 356 408 356C425.673 356 440 341.673 440 324V220L408 184" stroke="#FFFFFF" stroke-width="24" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
