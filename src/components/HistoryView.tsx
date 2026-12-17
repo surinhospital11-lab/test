@@ -1,18 +1,34 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  CalendarDays,
   CheckCircle2,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
   ClipboardCheck,
+  Download,
   ExternalLink,
   FileCheck2,
+  List,
+  Minus,
+  Server,
 } from 'lucide-react';
 import {
   FUEL_STATUS_META,
   MACHINE_STATUS_LABELS,
 } from '../data/surinGenerators';
 import { Generator, InspectionRecord } from '../types/generator';
+import {
+  buildRecentWeeks,
+  extractAvailableWeeks,
+  formatThaiShortDate,
+  getCurrentWeekKey,
+  getWeekKeyForIsoDate,
+  sortInspectionsNewestFirst,
+  WeekBucket,
+} from '../utils/weeklyHistory';
 
 interface HistoryViewProps {
   generators: Generator[];
@@ -22,8 +38,10 @@ interface HistoryViewProps {
   canInspect: boolean;
   actionBusy: boolean;
   onAcknowledge: (inspectionId: string, supervisorName: string) => Promise<boolean>;
-  onStartNewInspection: () => void;
+  onStartNewInspection: (generatorId?: string) => void;
 }
+
+type HistoryTab = 'weekly_matrix' | 'per_unit_weekly' | 'all_list';
 
 const FREQUENCY_LABELS = {
   daily: 'ตรวจประจำวัน',
@@ -37,6 +55,424 @@ const TEST_RUN_LABELS = {
   with_load: 'ทดสอบจ่ายโหลดจริง (With-Load)',
 };
 
+function escapeCsvCell(val: string | number): string {
+  const s = String(val ?? '');
+  if (s.includes(',') || s.includes('"') || s.includes('\n')) {
+    return `"${s.replace(/"/g, '""')}"`;
+  }
+  return s;
+}
+
+function downloadWeeklyCsv(filename: string, headers: string[], rows: (string | number)[][]) {
+  const bom = '\uFEFF';
+  const csv =
+    bom +
+    [
+      headers.map(escapeCsvCell).join(','),
+      ...rows.map((r) => r.map(escapeCsvCell).join(',')),
+    ].join('\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.setAttribute('download', filename);
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+
+interface InspectionRecordRowProps {
+  rec: InspectionRecord;
+  isExpanded: boolean;
+  onToggleExpand: () => void;
+  canAcknowledge: boolean;
+  actionBusy: boolean;
+  supervisorInput: string;
+  onAcknowledge: (inspectionId: string, supervisorName: string) => Promise<boolean>;
+  compactHeader?: boolean;
+}
+
+const InspectionRecordRow: React.FC<InspectionRecordRowProps> = ({
+  rec,
+  isExpanded,
+  onToggleExpand,
+  canAcknowledge,
+  actionBusy,
+  supervisorInput,
+  onAcknowledge,
+  compactHeader = false,
+}) => {
+  const meta = FUEL_STATUS_META[rec.fuelStatus];
+
+  return (
+    <div className="bg-white dark:bg-slate-900">
+      <div className="px-5 py-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3 hover:bg-slate-50/70 dark:hover:bg-slate-800/50 transition-colors">
+        <div className="space-y-1 min-w-0">
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            {rec.overallResult === 'abnormal' ? (
+              <AlertTriangle className="w-4 h-4 text-red-600 dark:text-red-400 shrink-0" />
+            ) : (
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+            )}
+            {!compactHeader && (
+              <>
+                <span className="font-semibold text-slate-900 dark:text-slate-100">
+                  {rec.generatorName}
+                </span>
+                <span className="text-slate-400">·</span>
+                <span className="text-slate-700 dark:text-slate-200 font-medium">
+                  {rec.building}
+                </span>
+                {rec.brand && (
+                  <>
+                    <span className="text-slate-400">·</span>
+                    <span className="text-xs text-slate-600 dark:text-slate-300">
+                      {rec.brand}
+                    </span>
+                  </>
+                )}
+                <span className="text-slate-400">·</span>
+              </>
+            )}
+            <span className="text-xs text-slate-700 dark:text-slate-200 font-semibold font-mono-num">
+              {formatThaiShortDate(rec.inspectionDate)} ({rec.inspectionDate}) {rec.inspectionTime} น.
+            </span>
+            <span className="text-slate-400">·</span>
+            <span className="text-xs text-slate-500 dark:text-slate-400">
+              {FREQUENCY_LABELS[rec.inspectionFrequency]}
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600 dark:text-slate-400">
+            <span>ผู้ตรวจ: {rec.inspectorName}</span>
+            <span className="font-mono-num">
+              น้ำมัน:{' '}
+              <strong className="text-slate-900 dark:text-slate-100">
+                {rec.remainingFuelLiters.toLocaleString()}
+              </strong>{' '}
+              / {rec.tankCapacityLiters.toLocaleString()} ลิตร (
+              <span className={`font-semibold ${meta.textColor}`}>
+                {rec.fuelPercent.toFixed(2)}% — {meta.label}
+              </span>
+              )
+            </span>
+            {(rec.voltageOutputV != null || rec.batteryVoltageV != null) && (
+              <span className="font-mono-num text-slate-600 dark:text-slate-300">
+                {rec.voltageOutputV != null && `ไฟ ${rec.voltageOutputV}V`}
+                {rec.voltageOutputV != null && rec.batteryVoltageV != null && ' · '}
+                {rec.batteryVoltageV != null && `แบต ${rec.batteryVoltageV}V`}
+              </span>
+            )}
+            <span>
+              รับทราบผล:{' '}
+              {rec.acknowledgedStatus === 'acknowledged' ? (
+                <span className="text-emerald-700 dark:text-emerald-400 font-medium">
+                  รับทราบแล้ว ({rec.acknowledgedBy})
+                </span>
+              ) : (
+                <span className="text-amber-700 dark:text-amber-400 font-medium">
+                  รอผู้รับทราบ
+                </span>
+              )}
+            </span>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-3 shrink-0">
+          {canAcknowledge && rec.acknowledgedStatus === 'pending' && (
+            <button
+              type="button"
+              disabled={actionBusy}
+              onClick={() => onAcknowledge(rec.id, supervisorInput)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-emerald-800 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 rounded-lg hover:bg-emerald-100 dark:hover:bg-emerald-900/60 disabled:opacity-50 whitespace-nowrap"
+            >
+              <FileCheck2 className="w-3.5 h-3.5" />
+              ลงชื่อรับทราบผล
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onToggleExpand}
+            className="inline-flex items-center gap-1 text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100 whitespace-nowrap"
+          >
+            {isExpanded ? 'ซ่อนรายละเอียด' : 'ดูรายละเอียดครบ 4 ส่วน'}
+            {isExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+          </button>
+        </div>
+      </div>
+
+      {isExpanded && (
+        <div className="px-5 py-5 bg-slate-50/70 dark:bg-slate-800/50 border-t border-slate-200 dark:border-slate-800 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 text-xs">
+          <div className="space-y-2">
+            <h4 className="font-semibold text-slate-900 dark:text-slate-100">
+              ส่วนที่ 1: ข้อมูลเครื่อง
+            </h4>
+            <div className="space-y-1 text-slate-600 dark:text-slate-400">
+              <div>
+                ยี่ห้อ:{' '}
+                <span className="text-slate-900 dark:text-slate-100 font-medium">
+                  {rec.brand || 'ยังไม่ระบุยี่ห้อ'}
+                </span>
+              </div>
+              <div>
+                ขนาดเครื่อง:{' '}
+                <span className="font-mono-num text-slate-900 dark:text-slate-100">
+                  {rec.powerRating}
+                </span>
+              </div>
+              <div>
+                สถานะเครื่อง:{' '}
+                <span className="text-slate-900 dark:text-slate-100">
+                  {MACHINE_STATUS_LABELS[rec.machineStatus]}
+                </span>
+              </div>
+              <div>
+                ผู้ตรวจสอบ:{' '}
+                <span className="text-slate-900 dark:text-slate-100">{rec.inspectorName}</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <h4 className="font-semibold text-slate-900 dark:text-slate-100">
+              ส่วนที่ 2: ระบบน้ำมัน (6 รายการ)
+            </h4>
+            <div className="grid grid-cols-2 gap-y-1 gap-x-2 text-slate-600 dark:text-slate-400">
+              <div>
+                ถังน้ำมัน:{' '}
+                <strong
+                  className={
+                    rec.tankCondition === 'abnormal'
+                      ? 'text-red-700 dark:text-red-400'
+                      : 'text-slate-900 dark:text-slate-100'
+                  }
+                >
+                  {rec.tankCondition === 'normal' ? 'ปกติ' : 'ผิดปกติ'}
+                </strong>
+              </div>
+              <div>
+                การรั่วซึม:{' '}
+                <strong
+                  className={
+                    rec.leakCheck === 'found'
+                      ? 'text-red-700 dark:text-red-400'
+                      : 'text-slate-900 dark:text-slate-100'
+                  }
+                >
+                  {rec.leakCheck === 'none' ? 'ไม่พบ' : 'พบ'}
+                </strong>
+              </div>
+              <div>
+                มาตรวัด:{' '}
+                <strong
+                  className={
+                    rec.gaugeCheck === 'abnormal'
+                      ? 'text-red-700 dark:text-red-400'
+                      : 'text-slate-900 dark:text-slate-100'
+                  }
+                >
+                  {rec.gaugeCheck === 'normal' ? 'ปกติ' : 'ผิดปกติ'}
+                </strong>
+              </div>
+              <div>
+                ท่อ/ข้อต่อ:{' '}
+                <strong
+                  className={
+                    rec.pipeJointCheck === 'abnormal'
+                      ? 'text-red-700 dark:text-red-400'
+                      : 'text-slate-900 dark:text-slate-100'
+                  }
+                >
+                  {rec.pipeJointCheck === 'normal' ? 'ปกติ' : 'ผิดปกติ'}
+                </strong>
+              </div>
+              <div>
+                น้ำ/ปนเปื้อน:{' '}
+                <strong
+                  className={
+                    rec.waterContamination === 'found'
+                      ? 'text-red-700 dark:text-red-400'
+                      : 'text-slate-900 dark:text-slate-100'
+                  }
+                >
+                  {rec.waterContamination === 'none'
+                    ? 'ไม่พบ'
+                    : rec.waterContamination === 'found'
+                    ? 'พบ'
+                    : 'ไม่ได้ตรวจ'}
+                </strong>
+              </div>
+              <div>
+                ความสะอาด:{' '}
+                <strong
+                  className={
+                    rec.areaCleanliness === 'needs_improvement'
+                      ? 'text-amber-700 dark:text-amber-400'
+                      : 'text-slate-900 dark:text-slate-100'
+                  }
+                >
+                  {rec.areaCleanliness === 'normal' ? 'ปกติ' : 'ต้องปรับปรุง'}
+                </strong>
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <h4 className="font-semibold text-slate-900 dark:text-slate-100">
+              ส่วนที่ 3: ไฟฟ้า แบตเตอรี่ และเครื่องยนต์
+            </h4>
+            {rec.voltageCheck === undefined &&
+            rec.batteryCondition === undefined &&
+            rec.voltageOutputV == null &&
+            rec.batteryVoltageV == null ? (
+              <p className="text-slate-500 dark:text-slate-400">
+                รายการก่อนอัปเดต (ไม่ได้บันทึกข้อมูลส่วนนี้)
+              </p>
+            ) : (
+              <div className="space-y-2 text-slate-600 dark:text-slate-400">
+                {rec.testRunStatus && (
+                  <div>
+                    การทดสอบ:{' '}
+                    <span className="text-slate-900 dark:text-slate-100 font-medium">
+                      {TEST_RUN_LABELS[rec.testRunStatus]}
+                    </span>
+                  </div>
+                )}
+
+                {(rec.voltageOutputV != null ||
+                  rec.frequencyHz != null ||
+                  rec.batteryVoltageV != null ||
+                  rec.runningHours != null ||
+                  rec.coolantTempC != null ||
+                  rec.oilPressureBar != null) && (
+                  <div className="grid grid-cols-2 gap-y-1 gap-x-2 font-mono-num pb-1.5 border-b border-slate-200 dark:border-slate-700">
+                    {rec.voltageOutputV != null && (
+                      <div>
+                        แรงดัน:{' '}
+                        <strong className="text-slate-900 dark:text-slate-100">
+                          {rec.voltageOutputV} V
+                        </strong>
+                      </div>
+                    )}
+                    {rec.frequencyHz != null && (
+                      <div>
+                        ความถี่:{' '}
+                        <strong className="text-slate-900 dark:text-slate-100">
+                          {rec.frequencyHz} Hz
+                        </strong>
+                      </div>
+                    )}
+                    {rec.batteryVoltageV != null && (
+                      <div>
+                        แบตเตอรี่:{' '}
+                        <strong className="text-slate-900 dark:text-slate-100">
+                          {rec.batteryVoltageV} V
+                        </strong>
+                      </div>
+                    )}
+                    {rec.runningHours != null && (
+                      <div>
+                        ชม.สะสม:{' '}
+                        <strong className="text-slate-900 dark:text-slate-100">
+                          {rec.runningHours.toLocaleString()} ชม.
+                        </strong>
+                      </div>
+                    )}
+                    {rec.coolantTempC != null && (
+                      <div>
+                        อุณหภูมิน้ำ:{' '}
+                        <strong className="text-slate-900 dark:text-slate-100">
+                          {rec.coolantTempC} °C
+                        </strong>
+                      </div>
+                    )}
+                    {rec.oilPressureBar != null && (
+                      <div>
+                        แรงดัน นมค.:{' '}
+                        <strong className="text-slate-900 dark:text-slate-100">
+                          {rec.oilPressureBar} Bar
+                        </strong>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-2 gap-y-1 gap-x-2">
+                  {[
+                    { label: 'ระบบไฟฟ้า', val: rec.voltageCheck },
+                    { label: 'แบตเตอรี่', val: rec.batteryCondition },
+                    { label: 'เครื่องชาร์จ', val: rec.batteryChargerCheck },
+                    { label: 'น้ำมันเครื่อง', val: rec.engineOilLevel },
+                    { label: 'น้ำหล่อเย็น', val: rec.coolantLevel },
+                    { label: 'สายพาน/ท่อ', val: rec.beltHoseCheck },
+                    { label: 'โหมด ATS', val: rec.atsModeCheck },
+                    { label: 'กรอง/ไอเสีย', val: rec.airExhaustCheck },
+                  ]
+                    .filter((item) => item.val !== undefined)
+                    .map((item) => (
+                      <div key={item.label}>
+                        {item.label}:{' '}
+                        <strong
+                          className={
+                            item.val === 'abnormal'
+                              ? 'text-red-700 dark:text-red-400'
+                              : 'text-slate-900 dark:text-slate-100'
+                          }
+                        >
+                          {item.val === 'normal' ? 'ปกติ' : 'ผิดปกติ'}
+                        </strong>
+                      </div>
+                    ))}
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="space-y-2">
+            <h4 className="font-semibold text-slate-900 dark:text-slate-100">
+              ส่วนที่ 4: สรุปผลและหลักฐาน
+            </h4>
+            <div className="space-y-1.5 text-slate-600 dark:text-slate-400">
+              <div>
+                ปัญหาที่พบ:{' '}
+                <span className="text-slate-900 dark:text-slate-100">
+                  {rec.issueDetails || 'ไม่พบปัญหา'}
+                </span>
+              </div>
+              <div>
+                การแก้ไข:{' '}
+                <span className="text-slate-900 dark:text-slate-100">
+                  {rec.correctiveAction || '—'}
+                </span>
+              </div>
+              {rec.photoEvidenceNote && (
+                <div>
+                  หลักฐานภาพถ่าย:{' '}
+                  <span className="text-slate-900 dark:text-slate-100">
+                    {rec.photoEvidenceNote}
+                  </span>
+                </div>
+              )}
+              {rec.photoUrl && (
+                <a
+                  href={rec.photoUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-accent font-medium hover:underline"
+                >
+                  เปิดลิงก์รูปถ่ายหลักฐาน
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
 export const HistoryView: React.FC<HistoryViewProps> = ({
   generators,
   inspections,
@@ -47,106 +483,259 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
   onAcknowledge,
   onStartNewInspection,
 }) => {
+  const [activeTab, setActiveTab] = useState<HistoryTab>('weekly_matrix');
+  const [supervisorInput, setSupervisorInput] = useState<string>(defaultSupervisorName);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+
+  // Weekly Matrix State
+  const [matrixWeekSpan, setMatrixWeekSpan] = useState<4 | 8 | 12>(8);
+  const [weekOffset, setWeekOffset] = useState<number>(0);
+  const [selectedCell, setSelectedCell] = useState<{
+    generatorId: string;
+    weekKey: string;
+  } | null>(null);
+
+  // Per-Unit Weekly Timeline State
+  const [unitTabGeneratorId, setUnitTabGeneratorId] = useState<string>(
+    generators[0]?.id || 'gen-01'
+  );
+  const [showEmptyWeeksInUnitTab, setShowEmptyWeeksInUnitTab] = useState<boolean>(true);
+
+  // All List State
   const [selectedGeneratorId, setSelectedGeneratorId] = useState<string>('all');
+  const [selectedWeekFilter, setSelectedWeekFilter] = useState<string>('all');
   const [resultFilter, setResultFilter] = useState<'all' | 'normal' | 'abnormal'>('all');
   const [ackFilter, setAckFilter] = useState<'all' | 'pending' | 'acknowledged'>('all');
-  const [expandedId, setExpandedId] = useState<string | null>(null);
-  const [supervisorInput, setSupervisorInput] = useState<string>(defaultSupervisorName);
 
-  const filtered = useMemo(() => {
-    return inspections.filter((item) => {
-      if (selectedGeneratorId !== 'all' && item.generatorId !== selectedGeneratorId) return false;
-      if (resultFilter !== 'all' && item.overallResult !== resultFilter) return false;
-      if (ackFilter !== 'all' && item.acknowledgedStatus !== ackFilter) return false;
-      return true;
-    });
-  }, [inspections, selectedGeneratorId, resultFilter, ackFilter]);
+  const currentWeekKey = useMemo(() => getCurrentWeekKey(), []);
+
+  // Index inspections by `${generatorId}__${weekKey}`
+  const recordsByGenAndWeek = useMemo(() => {
+    const map = new Map<string, InspectionRecord[]>();
+    for (const rec of inspections) {
+      const wk = getWeekKeyForIsoDate(rec.inspectionDate);
+      if (!wk) continue;
+      const key = `${rec.generatorId}__${wk}`;
+      const existing = map.get(key);
+      if (existing) {
+        existing.push(rec);
+      } else {
+        map.set(key, [rec]);
+      }
+    }
+    // Sort each bucket newest-first
+    for (const [k, list] of map.entries()) {
+      map.set(k, sortInspectionsNewestFirst(list));
+    }
+    return map;
+  }, [inspections]);
+
+  // Count total inspections per generator
+  const countByGenerator = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const rec of inspections) {
+      counts.set(rec.generatorId, (counts.get(rec.generatorId) || 0) + 1);
+    }
+    return counts;
+  }, [inspections]);
+
+  // Matrix visible weeks (newest on the left)
+  const visibleWeeks = useMemo(
+    () => buildRecentWeeks(matrixWeekSpan, weekOffset),
+    [matrixWeekSpan, weekOffset]
+  );
+
+  // All weeks present in dataset (for dropdown & per-unit timeline)
+  const availableWeeks = useMemo(() => extractAvailableWeeks(inspections), [inspections]);
+
+  // Current week summary KPIs
+  const currentWeekStats = useMemo(() => {
+    let checkedUnits = 0;
+    let abnormalUnits = 0;
+    for (const gen of generators) {
+      const recs = recordsByGenAndWeek.get(`${gen.id}__${currentWeekKey}`) || [];
+      if (recs.length > 0) {
+        checkedUnits += 1;
+        if (recs.some((r) => r.overallResult === 'abnormal')) {
+          abnormalUnits += 1;
+        }
+      }
+    }
+    const total = generators.length;
+    return {
+      checkedUnits,
+      abnormalUnits,
+      uncheckedUnits: Math.max(0, total - checkedUnits),
+      total,
+      percent: total > 0 ? Math.round((checkedUnits / total) * 100) : 0,
+    };
+  }, [generators, recordsByGenAndWeek, currentWeekKey]);
 
   const pendingCount = useMemo(
     () => inspections.filter((i) => i.acknowledgedStatus === 'pending').length,
     [inspections]
   );
 
+  // Selected matrix cell detail
+  const selectedCellDetail = useMemo(() => {
+    if (!selectedCell) return null;
+    const gen = generators.find((g) => g.id === selectedCell.generatorId);
+    const week =
+      visibleWeeks.find((w) => w.weekKey === selectedCell.weekKey) ||
+      availableWeeks.find((w) => w.weekKey === selectedCell.weekKey);
+    if (!gen || !week) return null;
+    const records =
+      recordsByGenAndWeek.get(`${selectedCell.generatorId}__${selectedCell.weekKey}`) || [];
+    return { gen, week, records };
+  }, [selectedCell, generators, visibleWeeks, availableWeeks, recordsByGenAndWeek]);
+
+  // Per-unit weekly timeline buckets
+  const activeUnitGenerator = useMemo(
+    () => generators.find((g) => g.id === unitTabGeneratorId) || generators[0],
+    [generators, unitTabGeneratorId]
+  );
+
+  const unitWeeklyTimeline = useMemo(() => {
+    if (!activeUnitGenerator) return [];
+    const baseWeeks: WeekBucket[] = showEmptyWeeksInUnitTab
+      ? buildRecentWeeks(8, 0)
+      : [];
+
+    const weekMap = new Map<string, WeekBucket>();
+    for (const w of baseWeeks) {
+      weekMap.set(w.weekKey, w);
+    }
+
+    // Add any historical week that has records for this generator
+    for (const w of availableWeeks) {
+      const recs = recordsByGenAndWeek.get(`${activeUnitGenerator.id}__${w.weekKey}`) || [];
+      if (recs.length > 0 && !weekMap.has(w.weekKey)) {
+        weekMap.set(w.weekKey, w);
+      }
+    }
+
+    return Array.from(weekMap.values())
+      .sort((a, b) => b.weekKey.localeCompare(a.weekKey))
+      .map((week) => ({
+        week,
+        records: recordsByGenAndWeek.get(`${activeUnitGenerator.id}__${week.weekKey}`) || [],
+      }));
+  }, [activeUnitGenerator, showEmptyWeeksInUnitTab, availableWeeks, recordsByGenAndWeek]);
+
+  // Filtered all-records list
+  const filteredAllList = useMemo(() => {
+    return sortInspectionsNewestFirst(
+      inspections.filter((item) => {
+        if (selectedGeneratorId !== 'all' && item.generatorId !== selectedGeneratorId) return false;
+        if (selectedWeekFilter !== 'all') {
+          const wk = getWeekKeyForIsoDate(item.inspectionDate);
+          if (wk !== selectedWeekFilter) return false;
+        }
+        if (resultFilter !== 'all' && item.overallResult !== resultFilter) return false;
+        if (ackFilter !== 'all' && item.acknowledgedStatus !== ackFilter) return false;
+        return true;
+      })
+    );
+  }, [inspections, selectedGeneratorId, selectedWeekFilter, resultFilter, ackFilter]);
+
+  const handleExportWeeklyMatrixCsv = () => {
+    const headers = [
+      'หมายเลขเครื่อง',
+      'อาคาร / สถานที่ตั้ง',
+      'ยี่ห้อ',
+      ...visibleWeeks.map((w) => `สัปดาห์ที่ ${w.isoWeek} (${w.shortLabel})`),
+    ];
+    const rows = generators.map((gen) => [
+      gen.name,
+      gen.building,
+      gen.brand,
+      ...visibleWeeks.map((w) => {
+        const recs = recordsByGenAndWeek.get(`${gen.id}__${w.weekKey}`) || [];
+        if (recs.length === 0) return 'ยังไม่ตรวจ';
+        const latest = recs[0];
+        const hasAbnormal = recs.some((r) => r.overallResult === 'abnormal');
+        const statusText = hasAbnormal ? 'ผิดปกติ' : 'ปกติ';
+        const countSuffix = recs.length > 1 ? ` · ${recs.length} ครั้ง` : '';
+        return `${statusText} (${latest.fuelPercent.toFixed(1)}%${countSuffix})`;
+      }),
+    ]);
+    downloadWeeklyCsv('สรุปการตรวจรายสัปดาห์_แยกตามเครื่อง_รพ_สุรินทร์.csv', headers, rows);
+  };
+
+  const handleOpenUnitWeekly = (generatorId: string) => {
+    setUnitTabGeneratorId(generatorId);
+    setActiveTab('per_unit_weekly');
+  };
+
   return (
     <div className="space-y-6">
+      {/* Page Header */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-            บันทึกย้อนหลังและระบบลงชื่อรับทราบผลการตรวจสอบโดยหัวหน้างาน
+            ติดตามประวัติการตรวจเช็กแยกตามเครื่องกำเนิดไฟฟ้าในแต่ละสัปดาห์ และระบบลงชื่อรับทราบผล
           </p>
           <h1 className="text-2xl font-semibold text-slate-900 dark:text-slate-100 tracking-tight mt-1">
-            ประวัติการตรวจเช็ก ({inspections.length} รายการ)
+            ประวัติการตรวจเช็กรายสัปดาห์ ({inspections.length} รายการ)
           </h1>
         </div>
-        <div className="text-xs text-slate-600 dark:text-slate-400">
-          รอรับทราบผล:{' '}
-          <span className="font-mono-num font-semibold text-amber-700 dark:text-amber-400">
-            {pendingCount} รายการ
+        <div className="flex flex-wrap items-center gap-4 text-xs text-slate-600 dark:text-slate-400">
+          <span>
+            สัปดาห์นี้ตรวจครบ:{' '}
+            <strong className="font-mono-num text-emerald-700 dark:text-emerald-400">
+              {currentWeekStats.checkedUnits}/{currentWeekStats.total} เครื่อง ({currentWeekStats.percent}%)
+            </strong>
+          </span>
+          <span className="text-slate-300 dark:text-slate-700">|</span>
+          <span>
+            รอรับทราบผล:{' '}
+            <strong className="font-mono-num text-amber-700 dark:text-amber-400">
+              {pendingCount} รายการ
+            </strong>
           </span>
         </div>
       </div>
 
-      {/* Filter Toolbar */}
-      <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div className="flex flex-wrap items-center gap-3">
-          <select
-            value={selectedGeneratorId}
-            onChange={(e) => setSelectedGeneratorId(e.target.value)}
-            className="px-3 py-2 text-sm bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-lg focus:outline-none focus:bg-white dark:focus:bg-slate-900 focus:border-accent"
-          >
-            <option value="all">ทุกเครื่องกำเนิดไฟฟ้า (1–10)</option>
-            {generators.map((g) => (
-              <option key={g.id} value={g.id}>
-                {g.name} ({g.brand}) — {g.building}
-              </option>
-            ))}
-          </select>
-
-          <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
-            {(
-              [
-                { value: 'all', label: 'ทั้งหมด' },
-                { value: 'normal', label: 'ปกติ' },
-                { value: 'abnormal', label: 'ผิดปกติ' },
-              ] as const
-            ).map((opt) => (
+      {/* View Mode Switcher & Supervisor Name Bar */}
+      <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
+          {(
+            [
+              {
+                id: 'weekly_matrix',
+                label: 'ตารางรายสัปดาห์ (10 เครื่อง)',
+                icon: CalendarDays,
+              },
+              {
+                id: 'per_unit_weekly',
+                label: 'แยกรายเครื่องทีละสัปดาห์',
+                icon: Server,
+              },
+              {
+                id: 'all_list',
+                label: 'รายการทั้งหมด',
+                icon: List,
+              },
+            ] as const
+          ).map((tab) => {
+            const Icon = tab.icon;
+            const active = activeTab === tab.id;
+            return (
               <button
-                key={opt.value}
+                key={tab.id}
                 type="button"
-                onClick={() => setResultFilter(opt.value)}
-                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                  resultFilter === opt.value
-                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                onClick={() => setActiveTab(tab.id)}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                  active
+                    ? 'bg-white dark:bg-slate-900 text-accent shadow-xs'
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                 }`}
               >
-                {opt.label}
+                <Icon className="w-3.5 h-3.5 shrink-0" />
+                <span>{tab.label}</span>
               </button>
-            ))}
-          </div>
-
-          <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
-            {(
-              [
-                { value: 'all', label: 'ทุกสถานะรับทราบ' },
-                { value: 'pending', label: 'รอรับทราบ' },
-                { value: 'acknowledged', label: 'รับทราบแล้ว' },
-              ] as const
-            ).map((opt) => (
-              <button
-                key={opt.value}
-                type="button"
-                onClick={() => setAckFilter(opt.value)}
-                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                  ackFilter === opt.value
-                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
+            );
+          })}
         </div>
 
         {canAcknowledge && (
@@ -165,401 +754,647 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
         )}
       </section>
 
-      {/* Inspection Records List */}
-      <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
-        {filtered.length === 0 ? (
-          <div className="py-12 px-6 text-center space-y-3">
-            <p className="text-sm text-slate-600 dark:text-slate-400">
-              ยังไม่มีรายการตรวจเช็กที่ตรงตามตัวกรอง
-            </p>
+      {/* TAB 1: WEEKLY MATRIX (10 GENERATORS × WEEKS) */}
+      {activeTab === 'weekly_matrix' && (
+        <div className="space-y-4">
+          {/* Matrix Controls */}
+          <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
+                {([4, 8, 12] as const).map((span) => (
+                  <button
+                    key={span}
+                    type="button"
+                    onClick={() => setMatrixWeekSpan(span)}
+                    className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap font-mono-num ${
+                      matrixWeekSpan === span
+                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    {span} สัปดาห์
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setWeekOffset((prev) => prev + matrixWeekSpan)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700 whitespace-nowrap"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                  ย้อนหลัง
+                </button>
+                {weekOffset > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setWeekOffset(0)}
+                    className="px-2.5 py-1.5 text-xs font-medium text-accent bg-accent-soft border border-slate-200 dark:border-slate-700 rounded-lg whitespace-nowrap"
+                  >
+                    สัปดาห์นี้
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={weekOffset === 0}
+                  onClick={() => setWeekOffset((prev) => Math.max(0, prev - matrixWeekSpan))}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-40 whitespace-nowrap"
+                >
+                  ถัดไป
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="flex items-center gap-3 text-[11px] text-slate-500 dark:text-slate-400">
+                <span className="inline-flex items-center gap-1">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                  ตรวจแล้ว (ปกติ)
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <AlertTriangle className="w-3.5 h-3.5 text-red-600 dark:text-red-400" />
+                  พบผิดปกติ
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <Minus className="w-3.5 h-3.5 text-slate-400" />
+                  ยังไม่ตรวจ
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={handleExportWeeklyMatrixCsv}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-700 whitespace-nowrap"
+              >
+                <Download className="w-3.5 h-3.5" />
+                ส่งออกรายสัปดาห์ CSV
+              </button>
+            </div>
+          </section>
+
+          {/* Matrix Table */}
+          <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/60">
+                    <th className="sticky left-0 z-10 bg-slate-50 dark:bg-slate-800 py-3 px-4 font-semibold text-slate-700 dark:text-slate-200 min-w-[200px] border-r border-slate-200 dark:border-slate-700">
+                      เครื่องกำเนิดไฟฟ้า (1–10)
+                    </th>
+                    {visibleWeeks.map((week) => (
+                      <th
+                        key={week.weekKey}
+                        className={`py-2.5 px-3 text-center font-semibold min-w-[112px] border-r last:border-r-0 border-slate-200/70 dark:border-slate-800 ${
+                          week.isCurrentWeek
+                            ? 'bg-accent-soft text-accent'
+                            : 'text-slate-700 dark:text-slate-300'
+                        }`}
+                      >
+                        <div className="font-mono-num">
+                          สัปดาห์ {week.isoWeek}
+                          {week.isCurrentWeek ? ' · นี้' : ''}
+                        </div>
+                        <div className="text-[11px] font-normal text-slate-500 dark:text-slate-400 mt-0.5 whitespace-nowrap">
+                          {week.shortLabel}
+                        </div>
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                  {generators.map((gen) => (
+                    <tr
+                      key={gen.id}
+                      className="hover:bg-slate-50/50 dark:hover:bg-slate-800/30 transition-colors"
+                    >
+                      <td className="sticky left-0 z-10 bg-white dark:bg-slate-900 py-2.5 px-4 border-r border-slate-200 dark:border-slate-800">
+                        <button
+                          type="button"
+                          onClick={() => handleOpenUnitWeekly(gen.id)}
+                          className="text-left group w-full"
+                          title={`ดูประวัติรายสัปดาห์ทั้งหมดของ${gen.name}`}
+                        >
+                          <div className="font-semibold text-slate-900 dark:text-slate-100 group-hover:text-accent transition-colors flex items-center justify-between gap-2">
+                            <span>{gen.name}</span>
+                            <span className="text-[10px] font-normal text-slate-400 dark:text-slate-500 font-mono-num">
+                              {countByGenerator.get(gen.id) || 0} ครั้ง
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate max-w-[180px]">
+                            {gen.building}
+                          </div>
+                        </button>
+                      </td>
+
+                      {visibleWeeks.map((week) => {
+                        const recs = recordsByGenAndWeek.get(`${gen.id}__${week.weekKey}`) || [];
+                        const isSelected =
+                          selectedCell?.generatorId === gen.id &&
+                          selectedCell?.weekKey === week.weekKey;
+                        const hasAbnormal = recs.some((r) => r.overallResult === 'abnormal');
+                        const latest = recs[0];
+
+                        return (
+                          <td
+                            key={week.weekKey}
+                            className={`p-1.5 text-center border-r last:border-r-0 border-slate-200/60 dark:border-slate-800/80 ${
+                              week.isCurrentWeek ? 'bg-accent-soft/40' : ''
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setSelectedCell(
+                                  isSelected
+                                    ? null
+                                    : { generatorId: gen.id, weekKey: week.weekKey }
+                                )
+                              }
+                              className={`w-full rounded-lg px-2 py-2 transition-all text-center ${
+                                isSelected
+                                  ? 'ring-2 ring-accent bg-white dark:bg-slate-800 shadow-xs'
+                                  : recs.length > 0
+                                  ? hasAbnormal
+                                    ? 'bg-red-50/90 dark:bg-red-950/40 hover:bg-red-100/80 dark:hover:bg-red-950/60 border border-red-200/80 dark:border-red-900/60'
+                                    : 'bg-emerald-50/80 dark:bg-emerald-950/30 hover:bg-emerald-100/70 dark:hover:bg-emerald-950/50 border border-emerald-200/70 dark:border-emerald-900/50'
+                                  : 'hover:bg-slate-100/80 dark:hover:bg-slate-800/70 text-slate-400 dark:text-slate-500'
+                              }`}
+                            >
+                              {recs.length > 0 && latest ? (
+                                <div className="space-y-0.5">
+                                  <div className="flex items-center justify-center gap-1">
+                                    {hasAbnormal ? (
+                                      <AlertTriangle className="w-3.5 h-3.5 text-red-600 dark:text-red-400 shrink-0" />
+                                    ) : (
+                                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                                    )}
+                                    <span
+                                      className={`font-mono-num font-semibold ${
+                                        hasAbnormal
+                                          ? 'text-red-700 dark:text-red-300'
+                                          : 'text-emerald-800 dark:text-emerald-300'
+                                      }`}
+                                    >
+                                      {latest.fuelPercent.toFixed(0)}%
+                                    </span>
+                                  </div>
+                                  <div className="text-[10px] text-slate-500 dark:text-slate-400 font-mono-num">
+                                    {recs.length > 1
+                                      ? `${recs.length} ครั้ง`
+                                      : formatThaiShortDate(latest.inspectionDate).split(' ').slice(0, 2).join(' ')}
+                                  </div>
+                                </div>
+                              ) : (
+                                <div className="py-1.5 text-[11px] text-slate-400 dark:text-slate-500">
+                                  —
+                                </div>
+                              )}
+                            </button>
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot>
+                  <tr className="border-t border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/60">
+                    <td className="sticky left-0 z-10 bg-slate-50 dark:bg-slate-800 py-2.5 px-4 font-semibold text-slate-700 dark:text-slate-200 border-r border-slate-200 dark:border-slate-700">
+                      สรุปตรวจครบต่อสัปดาห์
+                    </td>
+                    {visibleWeeks.map((week) => {
+                      const checked = generators.filter(
+                        (g) => (recordsByGenAndWeek.get(`${g.id}__${week.weekKey}`)?.length || 0) > 0
+                      ).length;
+                      return (
+                        <td
+                          key={week.weekKey}
+                          className="py-2.5 px-3 text-center font-mono-num font-semibold text-slate-700 dark:text-slate-300 border-r last:border-r-0 border-slate-200/70 dark:border-slate-800"
+                        >
+                          <span
+                            className={
+                              checked === generators.length && generators.length > 0
+                                ? 'text-emerald-700 dark:text-emerald-400'
+                                : checked > 0
+                                ? 'text-slate-900 dark:text-slate-100'
+                                : 'text-slate-400 dark:text-slate-500'
+                            }
+                          >
+                            {checked}/{generators.length}
+                          </span>
+                        </td>
+                      );
+                    })}
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+            <div className="px-4 py-2.5 bg-slate-50/50 dark:bg-slate-800/30 border-t border-slate-200 dark:border-slate-800 text-[11px] text-slate-500 dark:text-slate-400 flex flex-wrap items-center justify-between gap-2">
+              <span>
+                คลิกที่ช่องใดก็ได้ในตารางเพื่อดูรายละเอียดการตรวจของเครื่องและสัปดาห์นั้น หรือคลิกชื่อเครื่องเพื่อดูประวัติย้อนหลังทีละสัปดาห์
+              </span>
+            </div>
+          </section>
+
+          {/* Selected Cell Detail Panel */}
+          {selectedCellDetail && (
+            <section className="bg-white dark:bg-slate-900 border border-accent/40 rounded-xl overflow-hidden shadow-xs">
+              <div className="px-5 py-3.5 bg-accent-soft border-b border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <div className="text-xs font-medium text-accent">
+                    สัปดาห์ที่ {selectedCellDetail.week.isoWeek} · {selectedCellDetail.week.fullLabel}
+                  </div>
+                  <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
+                    {selectedCellDetail.gen.name} ({selectedCellDetail.gen.brand}) —{' '}
+                    {selectedCellDetail.gen.building}
+                  </h3>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleOpenUnitWeekly(selectedCellDetail.gen.id)}
+                    className="px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-700 whitespace-nowrap"
+                  >
+                    ดูทุกสัปดาห์ของเครื่องนี้
+                  </button>
+                  {canInspect && (
+                    <button
+                      type="button"
+                      onClick={() => onStartNewInspection(selectedCellDetail.gen.id)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg btn-accent whitespace-nowrap"
+                    >
+                      <ClipboardCheck className="w-3.5 h-3.5" />
+                      บันทึกตรวจเครื่องนี้
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {selectedCellDetail.records.length === 0 ? (
+                <div className="py-8 px-6 text-center space-y-2">
+                  <p className="text-sm text-slate-600 dark:text-slate-400">
+                    ยังไม่มีบันทึกการตรวจเช็ก {selectedCellDetail.gen.name} ในสัปดาห์{' '}
+                    {selectedCellDetail.week.fullLabel}
+                  </p>
+                </div>
+              ) : (
+                <div className="divide-y divide-slate-200 dark:divide-slate-800">
+                  {selectedCellDetail.records.map((rec) => (
+                    <InspectionRecordRow
+                      key={rec.id}
+                      rec={rec}
+                      compactHeader
+                      isExpanded={expandedId === rec.id}
+                      onToggleExpand={() => setExpandedId(expandedId === rec.id ? null : rec.id)}
+                      canAcknowledge={canAcknowledge}
+                      actionBusy={actionBusy}
+                      supervisorInput={supervisorInput}
+                      onAcknowledge={onAcknowledge}
+                    />
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
+        </div>
+      )}
+
+      {/* TAB 2: PER-UNIT WEEKLY TIMELINE */}
+      {activeTab === 'per_unit_weekly' && activeUnitGenerator && (
+        <div className="space-y-4">
+          {/* Unit Selector Grid (10 Units) */}
+          <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                เลือกเครื่องกำเนิดไฟฟ้าเพื่อดูประวัติการตรวจแต่ละสัปดาห์
+              </div>
+              <label className="inline-flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={showEmptyWeeksInUnitTab}
+                  onChange={(e) => setShowEmptyWeeksInUnitTab(e.target.checked)}
+                />
+                <span>แสดงสัปดาห์ที่ยังไม่ได้ตรวจด้วย (8 สัปดาห์ล่าสุด)</span>
+              </label>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+              {generators.map((gen) => {
+                const active = gen.id === activeUnitGenerator.id;
+                const totalForUnit = countByGenerator.get(gen.id) || 0;
+                const checkedThisWeek =
+                  (recordsByGenAndWeek.get(`${gen.id}__${currentWeekKey}`)?.length || 0) > 0;
+                return (
+                  <button
+                    key={gen.id}
+                    type="button"
+                    onClick={() => setUnitTabGeneratorId(gen.id)}
+                    className={`p-2.5 rounded-lg border text-left transition-colors ${
+                      active
+                        ? 'border-accent bg-accent-soft'
+                        : 'border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/60'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span
+                        className={`text-xs font-semibold ${
+                          active ? 'text-accent' : 'text-slate-900 dark:text-slate-100'
+                        }`}
+                      >
+                        {gen.name}
+                      </span>
+                      {checkedThisWeek ? (
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                      ) : (
+                        <span className="w-2 h-2 rounded-full bg-slate-300 dark:bg-slate-600 shrink-0" />
+                      )}
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                      {gen.building}
+                    </div>
+                    <div className="text-[10px] text-slate-400 dark:text-slate-500 font-mono-num mt-1">
+                      บันทึกแล้ว {totalForUnit} ครั้ง
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Selected Generator Summary Strip */}
+          <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                  {activeUnitGenerator.name} — {activeUnitGenerator.building}
+                </h2>
+                <span className="text-xs text-slate-500 dark:text-slate-400">
+                  ({activeUnitGenerator.brand} · {activeUnitGenerator.powerRating})
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600 dark:text-slate-400 font-mono-num">
+                <span>
+                  น้ำมันปัจจุบัน:{' '}
+                  <strong className="text-slate-900 dark:text-slate-100">
+                    {activeUnitGenerator.currentFuelLiters.toLocaleString()} /{' '}
+                    {activeUnitGenerator.tankCapacityLiters.toLocaleString()} ลิตร (
+                    {activeUnitGenerator.fuelPercent.toFixed(2)}%)
+                  </strong>
+                </span>
+                <span>
+                  สถานะ:{' '}
+                  <strong className={FUEL_STATUS_META[activeUnitGenerator.fuelStatus].textColor}>
+                    {FUEL_STATUS_META[activeUnitGenerator.fuelStatus].label}
+                  </strong>
+                </span>
+                <span>ตรวจล่าสุด: {activeUnitGenerator.lastCheckedAt}</span>
+              </div>
+            </div>
+
             {canInspect && (
               <button
                 type="button"
-                onClick={onStartNewInspection}
-                className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg btn-accent"
+                onClick={() => onStartNewInspection(activeUnitGenerator.id)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg btn-accent whitespace-nowrap shrink-0"
               >
-                <ClipboardCheck className="w-4 h-4" />
-                บันทึกการตรวจเช็กใหม่
+                <ClipboardCheck className="w-3.5 h-3.5" />
+                บันทึกตรวจ {activeUnitGenerator.name}
               </button>
             )}
-          </div>
-        ) : (
-          <div className="divide-y divide-slate-200 dark:divide-slate-800">
-            {filtered.map((rec) => {
-              const meta = FUEL_STATUS_META[rec.fuelStatus];
-              const isExpanded = expandedId === rec.id;
-              return (
-                <div key={rec.id} className="bg-white dark:bg-slate-900">
-                  <div className="px-6 py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4 hover:bg-slate-50/70 dark:hover:bg-slate-800/50 transition-colors">
-                    <div className="space-y-1 min-w-0">
-                      <div className="flex flex-wrap items-center gap-2 text-sm">
-                        {rec.overallResult === 'abnormal' ? (
-                          <AlertTriangle className="w-4 h-4 text-red-600 dark:text-red-400 shrink-0" />
-                        ) : (
-                          <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+          </section>
+
+          {/* Week-by-Week Timeline Cards */}
+          {unitWeeklyTimeline.length === 0 ? (
+            <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl py-12 px-6 text-center space-y-3">
+              <p className="text-sm text-slate-600 dark:text-slate-400">
+                ยังไม่มีประวัติการตรวจเช็กของ {activeUnitGenerator.name}
+              </p>
+              {canInspect && (
+                <button
+                  type="button"
+                  onClick={() => onStartNewInspection(activeUnitGenerator.id)}
+                  className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg btn-accent"
+                >
+                  <ClipboardCheck className="w-4 h-4" />
+                  เริ่มบันทึกตรวจเครื่องนี้
+                </button>
+              )}
+            </section>
+          ) : (
+            <div className="space-y-3">
+              {unitWeeklyTimeline.map(({ week, records }) => {
+                const hasAbnormal = records.some((r) => r.overallResult === 'abnormal');
+                const latest = records[0];
+                return (
+                  <section
+                    key={week.weekKey}
+                    className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden"
+                  >
+                    <div
+                      className={`px-5 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 ${
+                        week.isCurrentWeek
+                          ? 'bg-accent-soft'
+                          : 'bg-slate-50/70 dark:bg-slate-800/50'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2">
+                        <CalendarDays className="w-4 h-4 text-accent shrink-0" />
+                        <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                          สัปดาห์ที่ {week.isoWeek} · {week.fullLabel}
+                        </span>
+                        {week.isCurrentWeek && (
+                          <span className="text-[11px] font-semibold text-accent">
+                            (สัปดาห์ปัจจุบัน)
+                          </span>
                         )}
-                        <span className="font-semibold text-slate-900 dark:text-slate-100">
-                          {rec.generatorName}
-                        </span>
-                        <span className="text-slate-400">·</span>
-                        <span className="text-slate-700 dark:text-slate-200 font-medium">
-                          {rec.building}
-                        </span>
-                        {rec.brand && (
+                      </div>
+
+                      <div className="flex items-center gap-3 text-xs">
+                        {records.length > 0 && latest ? (
                           <>
-                            <span className="text-slate-400">·</span>
-                            <span className="text-xs text-slate-600 dark:text-slate-300">
-                              {rec.brand}
+                            <span className="font-mono-num text-slate-600 dark:text-slate-300">
+                              ตรวจแล้ว <strong className="text-slate-900 dark:text-slate-100">{records.length}</strong> ครั้ง · ล่าสุด{' '}
+                              <strong className={FUEL_STATUS_META[latest.fuelStatus].textColor}>
+                                {latest.fuelPercent.toFixed(1)}%
+                              </strong>
+                            </span>
+                            <span
+                              className={`font-semibold ${
+                                hasAbnormal
+                                  ? 'text-red-700 dark:text-red-400'
+                                  : 'text-emerald-700 dark:text-emerald-400'
+                              }`}
+                            >
+                              {hasAbnormal ? 'พบผิดปกติ' : 'ปกติ'}
                             </span>
                           </>
-                        )}
-                        <span className="text-slate-400">·</span>
-                        <span className="text-xs text-slate-500 dark:text-slate-400 font-mono-num">
-                          {rec.inspectionDate} {rec.inspectionTime}
-                        </span>
-                        <span className="text-slate-400">·</span>
-                        <span className="text-xs text-slate-500 dark:text-slate-400">
-                          {FREQUENCY_LABELS[rec.inspectionFrequency]}
-                        </span>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600 dark:text-slate-400">
-                        <span>ผู้ตรวจ: {rec.inspectorName}</span>
-                        <span className="font-mono-num">
-                          น้ำมัน:{' '}
-                          <strong className="text-slate-900 dark:text-slate-100">
-                            {rec.remainingFuelLiters.toLocaleString()}
-                          </strong>{' '}
-                          / {rec.tankCapacityLiters.toLocaleString()} ลิตร (
-                          <span className={`font-semibold ${meta.textColor}`}>
-                            {rec.fuelPercent.toFixed(2)}% — {meta.label}
-                          </span>
-                          )
-                        </span>
-                        {(rec.voltageOutputV != null || rec.batteryVoltageV != null) && (
-                          <span className="font-mono-num text-slate-600 dark:text-slate-300">
-                            {rec.voltageOutputV != null && `ไฟ ${rec.voltageOutputV}V`}
-                            {rec.voltageOutputV != null && rec.batteryVoltageV != null && ' · '}
-                            {rec.batteryVoltageV != null && `แบต ${rec.batteryVoltageV}V`}
+                        ) : (
+                          <span className="text-slate-400 dark:text-slate-500">
+                            ยังไม่มีบันทึกการตรวจในสัปดาห์นี้
                           </span>
                         )}
-                        <span>
-                          รับทราบผล:{' '}
-                          {rec.acknowledgedStatus === 'acknowledged' ? (
-                            <span className="text-emerald-700 dark:text-emerald-400 font-medium">
-                              รับทราบแล้ว ({rec.acknowledgedBy})
-                            </span>
-                          ) : (
-                            <span className="text-amber-700 dark:text-amber-400 font-medium">
-                              รอผู้รับทราบ
-                            </span>
-                          )}
-                        </span>
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-3 shrink-0">
-                      {canAcknowledge && rec.acknowledgedStatus === 'pending' && (
-                        <button
-                          type="button"
-                          disabled={actionBusy}
-                          onClick={() => onAcknowledge(rec.id, supervisorInput)}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-emerald-800 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 rounded-lg hover:bg-emerald-100 dark:hover:bg-emerald-900/60 disabled:opacity-50 whitespace-nowrap"
-                        >
-                          <FileCheck2 className="w-3.5 h-3.5" />
-                          ลงชื่อรับทราบผล
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => setExpandedId(isExpanded ? null : rec.id)}
-                        className="inline-flex items-center gap-1 text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100 whitespace-nowrap"
-                      >
-                        {isExpanded ? 'ซ่อนรายละเอียด' : 'ดูรายละเอียดครบ 4 ส่วน'}
-                        {isExpanded ? (
-                          <ChevronUp className="w-4 h-4" />
-                        ) : (
-                          <ChevronDown className="w-4 h-4" />
-                        )}
-                      </button>
-                    </div>
-                  </div>
-
-                  {isExpanded && (
-                    <div className="px-6 py-5 bg-slate-50/70 dark:bg-slate-800/50 border-t border-slate-200 dark:border-slate-800 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 text-xs">
-                      <div className="space-y-2">
-                        <h4 className="font-semibold text-slate-900 dark:text-slate-100">
-                          ส่วนที่ 1: ข้อมูลเครื่อง
-                        </h4>
-                        <div className="space-y-1 text-slate-600 dark:text-slate-400">
-                          <div>
-                            ยี่ห้อ:{' '}
-                            <span className="text-slate-900 dark:text-slate-100 font-medium">
-                              {rec.brand || 'ยังไม่ระบุยี่ห้อ'}
-                            </span>
-                          </div>
-                          <div>
-                            ขนาดเครื่อง:{' '}
-                            <span className="font-mono-num text-slate-900 dark:text-slate-100">
-                              {rec.powerRating}
-                            </span>
-                          </div>
-                          <div>
-                            สถานะเครื่อง:{' '}
-                            <span className="text-slate-900 dark:text-slate-100">
-                              {MACHINE_STATUS_LABELS[rec.machineStatus]}
-                            </span>
-                          </div>
-                          <div>
-                            ผู้ตรวจสอบ:{' '}
-                            <span className="text-slate-900 dark:text-slate-100">
-                              {rec.inspectorName}
-                            </span>
-                          </div>
-                        </div>
+                    {records.length > 0 ? (
+                      <div className="divide-y divide-slate-200 dark:divide-slate-800">
+                        {records.map((rec) => (
+                          <InspectionRecordRow
+                            key={rec.id}
+                            rec={rec}
+                            compactHeader
+                            isExpanded={expandedId === rec.id}
+                            onToggleExpand={() =>
+                              setExpandedId(expandedId === rec.id ? null : rec.id)
+                            }
+                            canAcknowledge={canAcknowledge}
+                            actionBusy={actionBusy}
+                            supervisorInput={supervisorInput}
+                            onAcknowledge={onAcknowledge}
+                          />
+                        ))}
                       </div>
-
-                      <div className="space-y-2">
-                        <h4 className="font-semibold text-slate-900 dark:text-slate-100">
-                          ส่วนที่ 2: ระบบน้ำมัน (6 รายการ)
-                        </h4>
-                        <div className="grid grid-cols-2 gap-y-1 gap-x-2 text-slate-600 dark:text-slate-400">
-                          <div>
-                            ถังน้ำมัน:{' '}
-                            <strong
-                              className={
-                                rec.tankCondition === 'abnormal'
-                                  ? 'text-red-700 dark:text-red-400'
-                                  : 'text-slate-900 dark:text-slate-100'
-                              }
-                            >
-                              {rec.tankCondition === 'normal' ? 'ปกติ' : 'ผิดปกติ'}
-                            </strong>
-                          </div>
-                          <div>
-                            การรั่วซึม:{' '}
-                            <strong
-                              className={
-                                rec.leakCheck === 'found'
-                                  ? 'text-red-700 dark:text-red-400'
-                                  : 'text-slate-900 dark:text-slate-100'
-                              }
-                            >
-                              {rec.leakCheck === 'none' ? 'ไม่พบ' : 'พบ'}
-                            </strong>
-                          </div>
-                          <div>
-                            มาตรวัด:{' '}
-                            <strong
-                              className={
-                                rec.gaugeCheck === 'abnormal'
-                                  ? 'text-red-700 dark:text-red-400'
-                                  : 'text-slate-900 dark:text-slate-100'
-                              }
-                            >
-                              {rec.gaugeCheck === 'normal' ? 'ปกติ' : 'ผิดปกติ'}
-                            </strong>
-                          </div>
-                          <div>
-                            ท่อ/ข้อต่อ:{' '}
-                            <strong
-                              className={
-                                rec.pipeJointCheck === 'abnormal'
-                                  ? 'text-red-700 dark:text-red-400'
-                                  : 'text-slate-900 dark:text-slate-100'
-                              }
-                            >
-                              {rec.pipeJointCheck === 'normal' ? 'ปกติ' : 'ผิดปกติ'}
-                            </strong>
-                          </div>
-                          <div>
-                            น้ำ/ปนเปื้อน:{' '}
-                            <strong
-                              className={
-                                rec.waterContamination === 'found'
-                                  ? 'text-red-700 dark:text-red-400'
-                                  : 'text-slate-900 dark:text-slate-100'
-                              }
-                            >
-                              {rec.waterContamination === 'none'
-                                ? 'ไม่พบ'
-                                : rec.waterContamination === 'found'
-                                ? 'พบ'
-                                : 'ไม่ได้ตรวจ'}
-                            </strong>
-                          </div>
-                          <div>
-                            ความสะอาด:{' '}
-                            <strong
-                              className={
-                                rec.areaCleanliness === 'needs_improvement'
-                                  ? 'text-amber-700 dark:text-amber-400'
-                                  : 'text-slate-900 dark:text-slate-100'
-                              }
-                            >
-                              {rec.areaCleanliness === 'normal' ? 'ปกติ' : 'ต้องปรับปรุง'}
-                            </strong>
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="space-y-2">
-                        <h4 className="font-semibold text-slate-900 dark:text-slate-100">
-                          ส่วนที่ 3: ไฟฟ้า แบตเตอรี่ และเครื่องยนต์
-                        </h4>
-                        {rec.voltageCheck === undefined &&
-                        rec.batteryCondition === undefined &&
-                        rec.voltageOutputV == null &&
-                        rec.batteryVoltageV == null ? (
-                          <p className="text-slate-500 dark:text-slate-400">
-                            รายการก่อนอัปเดต (ไม่ได้บันทึกข้อมูลส่วนนี้)
-                          </p>
-                        ) : (
-                          <div className="space-y-2 text-slate-600 dark:text-slate-400">
-                            {rec.testRunStatus && (
-                              <div>
-                                การทดสอบ:{' '}
-                                <span className="text-slate-900 dark:text-slate-100 font-medium">
-                                  {TEST_RUN_LABELS[rec.testRunStatus]}
-                                </span>
-                              </div>
-                            )}
-
-                            {(rec.voltageOutputV != null ||
-                              rec.frequencyHz != null ||
-                              rec.batteryVoltageV != null ||
-                              rec.runningHours != null ||
-                              rec.coolantTempC != null ||
-                              rec.oilPressureBar != null) && (
-                              <div className="grid grid-cols-2 gap-y-1 gap-x-2 font-mono-num pb-1.5 border-b border-slate-200 dark:border-slate-700">
-                                {rec.voltageOutputV != null && (
-                                  <div>
-                                    แรงดัน:{' '}
-                                    <strong className="text-slate-900 dark:text-slate-100">
-                                      {rec.voltageOutputV} V
-                                    </strong>
-                                  </div>
-                                )}
-                                {rec.frequencyHz != null && (
-                                  <div>
-                                    ความถี่:{' '}
-                                    <strong className="text-slate-900 dark:text-slate-100">
-                                      {rec.frequencyHz} Hz
-                                    </strong>
-                                  </div>
-                                )}
-                                {rec.batteryVoltageV != null && (
-                                  <div>
-                                    แบตเตอรี่:{' '}
-                                    <strong className="text-slate-900 dark:text-slate-100">
-                                      {rec.batteryVoltageV} V
-                                    </strong>
-                                  </div>
-                                )}
-                                {rec.runningHours != null && (
-                                  <div>
-                                    ชม.สะสม:{' '}
-                                    <strong className="text-slate-900 dark:text-slate-100">
-                                      {rec.runningHours.toLocaleString()} ชม.
-                                    </strong>
-                                  </div>
-                                )}
-                                {rec.coolantTempC != null && (
-                                  <div>
-                                    อุณหภูมิน้ำ:{' '}
-                                    <strong className="text-slate-900 dark:text-slate-100">
-                                      {rec.coolantTempC} °C
-                                    </strong>
-                                  </div>
-                                )}
-                                {rec.oilPressureBar != null && (
-                                  <div>
-                                    แรงดัน นมค.:{' '}
-                                    <strong className="text-slate-900 dark:text-slate-100">
-                                      {rec.oilPressureBar} Bar
-                                    </strong>
-                                  </div>
-                                )}
-                              </div>
-                            )}
-
-                            <div className="grid grid-cols-2 gap-y-1 gap-x-2">
-                              {[
-                                { label: 'ระบบไฟฟ้า', val: rec.voltageCheck },
-                                { label: 'แบตเตอรี่', val: rec.batteryCondition },
-                                { label: 'เครื่องชาร์จ', val: rec.batteryChargerCheck },
-                                { label: 'น้ำมันเครื่อง', val: rec.engineOilLevel },
-                                { label: 'น้ำหล่อเย็น', val: rec.coolantLevel },
-                                { label: 'สายพาน/ท่อ', val: rec.beltHoseCheck },
-                                { label: 'โหมด ATS', val: rec.atsModeCheck },
-                                { label: 'กรอง/ไอเสีย', val: rec.airExhaustCheck },
-                              ]
-                                .filter((item) => item.val !== undefined)
-                                .map((item) => (
-                                  <div key={item.label}>
-                                    {item.label}:{' '}
-                                    <strong
-                                      className={
-                                        item.val === 'abnormal'
-                                          ? 'text-red-700 dark:text-red-400'
-                                          : 'text-slate-900 dark:text-slate-100'
-                                      }
-                                    >
-                                      {item.val === 'normal' ? 'ปกติ' : 'ผิดปกติ'}
-                                    </strong>
-                                  </div>
-                                ))}
-                            </div>
-                          </div>
+                    ) : (
+                      <div className="px-5 py-3 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+                        <span>ไม่มีรายการบันทึกของ {activeUnitGenerator.name} ในช่วงเวลานี้</span>
+                        {week.isCurrentWeek && canInspect && (
+                          <button
+                            type="button"
+                            onClick={() => onStartNewInspection(activeUnitGenerator.id)}
+                            className="text-accent font-medium hover:underline"
+                          >
+                            + บันทึกตรวจสัปดาห์นี้
+                          </button>
                         )}
                       </div>
+                    )}
+                  </section>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
 
-                      <div className="space-y-2">
-                        <h4 className="font-semibold text-slate-900 dark:text-slate-100">
-                          ส่วนที่ 4: สรุปผลและหลักฐาน
-                        </h4>
-                        <div className="space-y-1.5 text-slate-600 dark:text-slate-400">
-                          <div>
-                            ปัญหาที่พบ:{' '}
-                            <span className="text-slate-900 dark:text-slate-100">
-                              {rec.issueDetails || 'ไม่พบปัญหา'}
-                            </span>
-                          </div>
-                          <div>
-                            การแก้ไข:{' '}
-                            <span className="text-slate-900 dark:text-slate-100">
-                              {rec.correctiveAction || '—'}
-                            </span>
-                          </div>
-                          {rec.photoEvidenceNote && (
-                            <div>
-                              หลักฐานภาพถ่าย:{' '}
-                              <span className="text-slate-900 dark:text-slate-100">
-                                {rec.photoEvidenceNote}
-                              </span>
-                            </div>
-                          )}
-                          {rec.photoUrl && (
-                            <a
-                              href={rec.photoUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 text-accent font-medium hover:underline"
-                            >
-                              เปิดลิงก์รูปถ่ายหลักฐาน
-                              <ExternalLink className="w-3 h-3" />
-                            </a>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </section>
+      {/* TAB 3: ALL RECORDS CHRONOLOGICAL LIST */}
+      {activeTab === 'all_list' && (
+        <div className="space-y-4">
+          {/* Filter Toolbar */}
+          <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 flex flex-wrap items-center gap-3">
+            <select
+              value={selectedGeneratorId}
+              onChange={(e) => setSelectedGeneratorId(e.target.value)}
+              className="px-3 py-2 text-sm bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-lg focus:outline-none focus:bg-white dark:focus:bg-slate-900 focus:border-accent"
+            >
+              <option value="all">ทุกเครื่องกำเนิดไฟฟ้า (1–10)</option>
+              {generators.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.name} ({g.brand}) — {g.building}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={selectedWeekFilter}
+              onChange={(e) => setSelectedWeekFilter(e.target.value)}
+              className="px-3 py-2 text-sm bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-lg focus:outline-none focus:bg-white dark:focus:bg-slate-900 focus:border-accent"
+            >
+              <option value="all">ทุกสัปดาห์</option>
+              {availableWeeks.map((w) => (
+                <option key={w.weekKey} value={w.weekKey}>
+                  สัปดาห์ที่ {w.isoWeek} ({w.shortLabel}){w.isCurrentWeek ? ' — สัปดาห์นี้' : ''}
+                </option>
+              ))}
+            </select>
+
+            <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
+              {(
+                [
+                  { value: 'all', label: 'ทั้งหมด' },
+                  { value: 'normal', label: 'ปกติ' },
+                  { value: 'abnormal', label: 'ผิดปกติ' },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => setResultFilter(opt.value)}
+                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                    resultFilter === opt.value
+                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
+              {(
+                [
+                  { value: 'all', label: 'ทุกสถานะรับทราบ' },
+                  { value: 'pending', label: 'รอรับทราบ' },
+                  { value: 'acknowledged', label: 'รับทราบแล้ว' },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => setAckFilter(opt.value)}
+                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                    ackFilter === opt.value
+                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </section>
+
+          {/* Inspection Records List */}
+          <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+            {filteredAllList.length === 0 ? (
+              <div className="py-12 px-6 text-center space-y-3">
+                <p className="text-sm text-slate-600 dark:text-slate-400">
+                  ยังไม่มีรายการตรวจเช็กที่ตรงตามตัวกรอง
+                </p>
+                {canInspect && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onStartNewInspection(
+                        selectedGeneratorId !== 'all' ? selectedGeneratorId : undefined
+                      )
+                    }
+                    className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg btn-accent"
+                  >
+                    <ClipboardCheck className="w-4 h-4" />
+                    บันทึกการตรวจเช็กใหม่
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-200 dark:divide-slate-800">
+                {filteredAllList.map((rec) => (
+                  <InspectionRecordRow
+                    key={rec.id}
+                    rec={rec}
+                    isExpanded={expandedId === rec.id}
+                    onToggleExpand={() => setExpandedId(expandedId === rec.id ? null : rec.id)}
+                    canAcknowledge={canAcknowledge}
+                    actionBusy={actionBusy}
+                    supervisorInput={supervisorInput}
+                    onAcknowledge={onAcknowledge}
+                  />
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
+      )}
     </div>
   );
 };

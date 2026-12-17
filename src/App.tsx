@@ -488,7 +488,7 @@ export default function App() {
               canInspect={system.permissions.canInspect}
               actionBusy={system.actionBusy}
               onAcknowledge={system.acknowledgeInspection}
-              onStartNewInspection={() => handleStartInspection()}
+              onStartNewInspection={(generatorId) => handleStartInspection(generatorId)}
             />
           ) : activeView === 'permissions' && system.staffProfile ? (
             <UsersPermissionsView

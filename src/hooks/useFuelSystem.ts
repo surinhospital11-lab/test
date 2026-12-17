@@ -314,7 +314,7 @@ export function useFuelSystem() {
       collection(db, inspPath),
       where('hospitalId', '==', HOSPITAL_ID),
       orderBy('createdAt', 'desc'),
-      limit(100)
+      limit(250)
     );
     const unsubInsp = onSnapshot(
       inspQuery,
@@ -327,7 +327,7 @@ export function useFuelSystem() {
           const fallbackQuery = query(
             collection(db, inspPath),
             where('hospitalId', '==', HOSPITAL_ID),
-            limit(100)
+            limit(250)
           );
           onSnapshot(
             fallbackQuery,
