@@ -156,6 +156,17 @@ export const ReportsAndSheetsView: React.FC<ReportsAndSheetsViewProps> = ({
   };
 
   const handleExportInspectionsCsv = () => {
+    const formatCheck = (val?: 'normal' | 'abnormal') =>
+      val === 'normal' ? 'ปกติ' : val === 'abnormal' ? 'ผิดปกติ' : '';
+    const formatTestRun = (val?: InspectionRecord['testRunStatus']) =>
+      val === 'not_tested'
+        ? 'ตรวจสภาพปกติ'
+        : val === 'no_load'
+        ? 'เดินเครื่องเปล่า (No-Load)'
+        : val === 'with_load'
+        ? 'จ่ายโหลดจริง (With-Load)'
+        : '';
+
     const headers = [
       'วันที่ตรวจสอบ',
       'เวลา',
@@ -167,6 +178,21 @@ export const ReportsAndSheetsView: React.FC<ReportsAndSheetsViewProps> = ({
       'น้ำมันคงเหลือ (ลิตร)',
       'เปอร์เซ็นต์ (%)',
       'สถานะน้ำมัน',
+      'การทดสอบเดินเครื่อง',
+      'แรงดันไฟฟ้า (V)',
+      'ความถี่ไฟฟ้า (Hz)',
+      'แรงดันแบตเตอรี่ (V DC)',
+      'ชั่วโมงทำงานสะสม (ชม.)',
+      'อุณหภูมิน้ำหล่อเย็น (°C)',
+      'แรงดันน้ำมันเครื่อง (Bar)',
+      'ระบบไฟฟ้า/ตู้ควบคุม',
+      'สภาพแบตเตอรี่',
+      'เครื่องชาร์จแบตเตอรี่',
+      'ระดับน้ำมันเครื่อง',
+      'ระดับน้ำหล่อเย็น',
+      'สายพานและท่อยาง',
+      'โหมด AUTO / ตู้ ATS',
+      'กรองอากาศและท่อไอเสีย',
       'ผลการตรวจโดยรวม',
       'ผู้ตรวจสอบ',
       'รายละเอียดปัญหา',
@@ -184,13 +210,28 @@ export const ReportsAndSheetsView: React.FC<ReportsAndSheetsViewProps> = ({
       i.remainingFuelLiters,
       i.fuelPercent,
       FUEL_STATUS_META[i.fuelStatus].label,
+      formatTestRun(i.testRunStatus),
+      i.voltageOutputV ?? '',
+      i.frequencyHz ?? '',
+      i.batteryVoltageV ?? '',
+      i.runningHours ?? '',
+      i.coolantTempC ?? '',
+      i.oilPressureBar ?? '',
+      formatCheck(i.voltageCheck),
+      formatCheck(i.batteryCondition),
+      formatCheck(i.batteryChargerCheck),
+      formatCheck(i.engineOilLevel),
+      formatCheck(i.coolantLevel),
+      formatCheck(i.beltHoseCheck),
+      formatCheck(i.atsModeCheck),
+      formatCheck(i.airExhaustCheck),
       i.overallResult === 'normal' ? 'ปกติ' : 'ผิดปกติ',
       i.inspectorName,
       i.issueDetails,
       i.correctiveAction,
       i.acknowledgedBy || 'รอรับทราบ',
     ]);
-    downloadCsv('ประวัติการตรวจเช็กน้ำมัน_รพ_สุรินทร์.csv', headers, rows);
+    downloadCsv('ประวัติการตรวจเช็กเครื่องกำเนิดไฟฟ้า_รพ_สุรินทร์.csv', headers, rows);
   };
 
   const handleSettingsSubmit = async (e: React.FormEvent) => {

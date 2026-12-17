@@ -21,6 +21,7 @@ import {
   InspectionFrequency,
   LeakStatus,
   MachineStatus,
+  TestRunStatus,
   WaterContaminationStatus,
 } from '../types/generator';
 
@@ -71,6 +72,23 @@ export const InspectionFormView: React.FC<InspectionFormViewProps> = ({
   const [waterContamination, setWaterContamination] = useState<WaterContaminationStatus>('none');
   const [areaCleanliness, setAreaCleanliness] = useState<CleanlinessStatus>('normal');
 
+  // Part 3: Generator Electrical, Battery & Mechanical Checks
+  const [voltageOutputInput, setVoltageOutputInput] = useState<string>('');
+  const [frequencyInput, setFrequencyInput] = useState<string>('');
+  const [batteryVoltageInput, setBatteryVoltageInput] = useState<string>('');
+  const [runningHoursInput, setRunningHoursInput] = useState<string>('');
+  const [coolantTempInput, setCoolantTempInput] = useState<string>('');
+  const [oilPressureInput, setOilPressureInput] = useState<string>('');
+  const [voltageCheck, setVoltageCheck] = useState<BinaryCondition>('normal');
+  const [batteryCondition, setBatteryCondition] = useState<BinaryCondition>('normal');
+  const [batteryChargerCheck, setBatteryChargerCheck] = useState<BinaryCondition>('normal');
+  const [engineOilLevel, setEngineOilLevel] = useState<BinaryCondition>('normal');
+  const [coolantLevel, setCoolantLevel] = useState<BinaryCondition>('normal');
+  const [beltHoseCheck, setBeltHoseCheck] = useState<BinaryCondition>('normal');
+  const [atsModeCheck, setAtsModeCheck] = useState<BinaryCondition>('normal');
+  const [airExhaustCheck, setAirExhaustCheck] = useState<BinaryCondition>('normal');
+  const [testRunStatus, setTestRunStatus] = useState<TestRunStatus>('not_tested');
+
   const [overallResult, setOverallResult] = useState<BinaryCondition>('normal');
   const [issueDetails, setIssueDetails] = useState<string>('');
   const [correctiveAction, setCorrectiveAction] = useState<string>('');
@@ -93,6 +111,12 @@ export const InspectionFormView: React.FC<InspectionFormViewProps> = ({
   }, [selectedGenerator?.id]);
 
   const parsedRemaining = remainingInput.trim() === '' ? null : Number(remainingInput);
+  const parseOptionalNum = (val: string): number | null => {
+    const trimmed = val.trim();
+    if (!trimmed) return null;
+    const n = Number(trimmed);
+    return Number.isFinite(n) ? n : null;
+  };
 
   const liveCalc = useMemo(() => {
     if (!selectedGenerator) {
@@ -112,6 +136,14 @@ export const InspectionFormView: React.FC<InspectionFormViewProps> = ({
     pipeJointCheck === 'abnormal' ||
     waterContamination === 'found' ||
     areaCleanliness === 'needs_improvement' ||
+    voltageCheck === 'abnormal' ||
+    batteryCondition === 'abnormal' ||
+    batteryChargerCheck === 'abnormal' ||
+    engineOilLevel === 'abnormal' ||
+    coolantLevel === 'abnormal' ||
+    beltHoseCheck === 'abnormal' ||
+    atsModeCheck === 'abnormal' ||
+    airExhaustCheck === 'abnormal' ||
     machineStatus !== 'ready' ||
     liveCalc.status === 'urgent' ||
     liveCalc.status === 'invalid_data';
@@ -146,6 +178,21 @@ export const InspectionFormView: React.FC<InspectionFormViewProps> = ({
     setPipeJointCheck('normal');
     setWaterContamination('none');
     setAreaCleanliness('normal');
+    setVoltageOutputInput('');
+    setFrequencyInput('');
+    setBatteryVoltageInput('');
+    setRunningHoursInput('');
+    setCoolantTempInput('');
+    setOilPressureInput('');
+    setVoltageCheck('normal');
+    setBatteryCondition('normal');
+    setBatteryChargerCheck('normal');
+    setEngineOilLevel('normal');
+    setCoolantLevel('normal');
+    setBeltHoseCheck('normal');
+    setAtsModeCheck('normal');
+    setAirExhaustCheck('normal');
+    setTestRunStatus('not_tested');
     setIssueDetails('');
     setCorrectiveAction('');
     setPhotoUrl('');
@@ -191,6 +238,21 @@ export const InspectionFormView: React.FC<InspectionFormViewProps> = ({
       pipeJointCheck,
       waterContamination,
       areaCleanliness,
+      voltageOutputV: parseOptionalNum(voltageOutputInput),
+      frequencyHz: parseOptionalNum(frequencyInput),
+      batteryVoltageV: parseOptionalNum(batteryVoltageInput),
+      runningHours: parseOptionalNum(runningHoursInput),
+      coolantTempC: parseOptionalNum(coolantTempInput),
+      oilPressureBar: parseOptionalNum(oilPressureInput),
+      voltageCheck,
+      batteryCondition,
+      batteryChargerCheck,
+      engineOilLevel,
+      coolantLevel,
+      beltHoseCheck,
+      atsModeCheck,
+      airExhaustCheck,
+      testRunStatus,
       overallResult,
       issueDetails,
       correctiveAction,
@@ -224,7 +286,7 @@ export const InspectionFormView: React.FC<InspectionFormViewProps> = ({
           แบบฟอร์มตรวจเช็กประจำวัน / ประจำสัปดาห์ · {settings.hospitalName}
         </p>
         <h1 className="text-2xl font-semibold text-slate-900 dark:text-slate-100 tracking-tight mt-1">
-          บันทึกการตรวจเช็กปริมาณน้ำมันเชื้อเพลิง (3 ส่วน)
+          บันทึกการตรวจเช็กน้ำมันเชื้อเพลิงและเครื่องกำเนิดไฟฟ้า (4 ส่วน)
         </h1>
       </div>
 
@@ -560,14 +622,241 @@ export const InspectionFormView: React.FC<InspectionFormViewProps> = ({
           </div>
         </section>
 
-        {/* PART 3: สรุปผลการตรวจสอบ */}
+        {/* PART 3: ตรวจเช็กระบบไฟฟ้า แบตเตอรี่ และเครื่องยนต์ */}
         <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-5">
           <div className="border-b border-slate-200 dark:border-slate-800 pb-3">
             <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-              ส่วนที่ 3: สรุปผลการตรวจสอบและแนบหลักฐาน
+              ส่วนที่ 3: ตรวจเช็กระบบไฟฟ้า แบตเตอรี่ และเครื่องยนต์
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              บันทึกปัญหาที่พบ แนวทางแก้ไข และแนบภาพถ่ายมาตรวัดระดับน้ำมันเป็นหลักฐาน
+              บันทึกค่าวัดจากหน้าจอตู้ควบคุม (กรอกเฉพาะค่าที่ตรวจวัดได้) และตรวจเช็กความพร้อมอุปกรณ์ 8 รายการหลัก
+            </p>
+          </div>
+
+          {/* Test Run Status */}
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+              การทดสอบเดินเครื่องกำเนิดไฟฟ้า (Test Run)
+            </label>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              {(
+                [
+                  { value: 'not_tested', label: 'ตรวจสภาพปกติ (ไม่ได้เดินเครื่อง)' },
+                  { value: 'no_load', label: 'ทดสอบเดินเครื่องเปล่า (No-Load)' },
+                  { value: 'with_load', label: 'ทดสอบจ่ายโหลดจริง (With-Load)' },
+                ] as { value: TestRunStatus; label: string }[]
+              ).map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => setTestRunStatus(opt.value)}
+                  className={`py-2 px-3 text-xs font-medium rounded-lg border transition-colors ${
+                    testRunStatus === opt.value
+                      ? 'btn-accent border-transparent'
+                      : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Measured Values Grid */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                แรงดันไฟฟ้า (V AC)
+              </label>
+              <input
+                type="number"
+                step="any"
+                min={0}
+                max={1000}
+                value={voltageOutputInput}
+                onChange={(e) => setVoltageOutputInput(e.target.value)}
+                placeholder="เช่น 380 หรือ 400 V"
+                className={`${inputClass} font-mono-num`}
+              />
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                มาตรฐาน 3 เฟส 380–400 V / 1 เฟส 220–230 V
+              </p>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                ความถี่ไฟฟ้า (Hz)
+              </label>
+              <input
+                type="number"
+                step="any"
+                min={0}
+                max={100}
+                value={frequencyInput}
+                onChange={(e) => setFrequencyInput(e.target.value)}
+                placeholder="เช่น 50.0 Hz"
+                className={`${inputClass} font-mono-num`}
+              />
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                มาตรฐานประเทศไทย 50 Hz (±0.5 Hz)
+              </p>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                แรงดันแบตเตอรี่ (V DC)
+              </label>
+              <input
+                type="number"
+                step="any"
+                min={0}
+                max={60}
+                value={batteryVoltageInput}
+                onChange={(e) => setBatteryVoltageInput(e.target.value)}
+                placeholder="เช่น 26.8 หรือ 13.4 V"
+                className={`${inputClass} font-mono-num`}
+              />
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                ระบบ 24V: 25–28 V · ระบบ 12V: 12.5–14.2 V
+              </p>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                ชั่วโมงการทำงานสะสม (ชม.)
+              </label>
+              <input
+                type="number"
+                step="any"
+                min={0}
+                max={500000}
+                value={runningHoursInput}
+                onChange={(e) => setRunningHoursInput(e.target.value)}
+                placeholder="เลขมิเตอร์ชั่วโมงเครื่อง"
+                className={`${inputClass} font-mono-num`}
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                อุณหภูมิน้ำหล่อเย็น (°C)
+              </label>
+              <input
+                type="number"
+                step="any"
+                min={0}
+                max={150}
+                value={coolantTempInput}
+                onChange={(e) => setCoolantTempInput(e.target.value)}
+                placeholder="เช่น 78 °C"
+                className={`${inputClass} font-mono-num`}
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                แรงดันน้ำมันเครื่อง (Bar)
+              </label>
+              <input
+                type="number"
+                step="any"
+                min={0}
+                max={20}
+                value={oilPressureInput}
+                onChange={(e) => setOilPressureInput(e.target.value)}
+                placeholder="เช่น 4.5 Bar"
+                className={`${inputClass} font-mono-num`}
+              />
+            </div>
+          </div>
+
+          {/* 8 Technical Equipment Checks */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
+            {[
+              {
+                label: 'ระบบแรงดันไฟฟ้า / ตู้ควบคุม',
+                value: voltageCheck,
+                setter: (v: string) => setVoltageCheck(v as BinaryCondition),
+              },
+              {
+                label: 'สภาพแบตเตอรี่ / ขั้วแบต / น้ำกลั่น',
+                value: batteryCondition,
+                setter: (v: string) => setBatteryCondition(v as BinaryCondition),
+              },
+              {
+                label: 'เครื่องชาร์จแบตเตอรี่อัตโนมัติ (Charger)',
+                value: batteryChargerCheck,
+                setter: (v: string) => setBatteryChargerCheck(v as BinaryCondition),
+              },
+              {
+                label: 'ระดับและสภาพน้ำมันเครื่อง',
+                value: engineOilLevel,
+                setter: (v: string) => setEngineOilLevel(v as BinaryCondition),
+              },
+              {
+                label: 'ระดับน้ำหล่อเย็นและหม้อน้ำ',
+                value: coolantLevel,
+                setter: (v: string) => setCoolantLevel(v as BinaryCondition),
+              },
+              {
+                label: 'สายพาน ท่อยาง และพัดลมระบายความร้อน',
+                value: beltHoseCheck,
+                setter: (v: string) => setBeltHoseCheck(v as BinaryCondition),
+              },
+              {
+                label: 'โหมดพร้อมทำงานอัตโนมัติ (AUTO / ATS)',
+                value: atsModeCheck,
+                setter: (v: string) => setAtsModeCheck(v as BinaryCondition),
+              },
+              {
+                label: 'กรองอากาศ ท่อไอเสีย และเสียงเครื่อง',
+                value: airExhaustCheck,
+                setter: (v: string) => setAirExhaustCheck(v as BinaryCondition),
+              },
+            ].map((row) => (
+              <div
+                key={row.label}
+                className="border border-slate-200 dark:border-slate-800 rounded-lg p-3.5 flex items-center justify-between gap-3"
+              >
+                <span className="text-sm font-medium text-slate-800 dark:text-slate-200">
+                  {row.label}
+                </span>
+                <div className="flex gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-lg shrink-0">
+                  {(
+                    [
+                      { value: 'normal', label: 'ปกติ', danger: false },
+                      { value: 'abnormal', label: 'ผิดปกติ', danger: true },
+                    ] as const
+                  ).map((o) => (
+                    <button
+                      key={o.value}
+                      type="button"
+                      onClick={() => row.setter(o.value)}
+                      className={`px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                        row.value === o.value
+                          ? o.danger
+                            ? 'bg-red-600 text-white'
+                            : 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                          : 'text-slate-600 dark:text-slate-400'
+                      }`}
+                    >
+                      {o.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        {/* PART 4: สรุปผลการตรวจสอบ */}
+        <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-5">
+          <div className="border-b border-slate-200 dark:border-slate-800 pb-3">
+            <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+              ส่วนที่ 4: สรุปผลการตรวจสอบและแนบหลักฐาน
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              บันทึกปัญหาที่พบ แนวทางแก้ไข และแนบภาพถ่ายหน้าจอตู้ควบคุมหรือมาตรวัดน้ำมันเป็นหลักฐาน
             </p>
           </div>
 

@@ -73,6 +73,21 @@ export interface NewInspectionPayload {
   pipeJointCheck: InspectionRecord['pipeJointCheck'];
   waterContamination: InspectionRecord['waterContamination'];
   areaCleanliness: InspectionRecord['areaCleanliness'];
+  voltageOutputV: number | null;
+  frequencyHz: number | null;
+  batteryVoltageV: number | null;
+  runningHours: number | null;
+  coolantTempC: number | null;
+  oilPressureBar: number | null;
+  voltageCheck: NonNullable<InspectionRecord['voltageCheck']>;
+  batteryCondition: NonNullable<InspectionRecord['batteryCondition']>;
+  batteryChargerCheck: NonNullable<InspectionRecord['batteryChargerCheck']>;
+  engineOilLevel: NonNullable<InspectionRecord['engineOilLevel']>;
+  coolantLevel: NonNullable<InspectionRecord['coolantLevel']>;
+  beltHoseCheck: NonNullable<InspectionRecord['beltHoseCheck']>;
+  atsModeCheck: NonNullable<InspectionRecord['atsModeCheck']>;
+  airExhaustCheck: NonNullable<InspectionRecord['airExhaustCheck']>;
+  testRunStatus: NonNullable<InspectionRecord['testRunStatus']>;
   overallResult: InspectionRecord['overallResult'];
   issueDetails: string;
   correctiveAction: string;
@@ -702,6 +717,27 @@ export function useFuelSystem() {
         pipeJointCheck: payload.pipeJointCheck,
         waterContamination: payload.waterContamination,
         areaCleanliness: payload.areaCleanliness,
+        voltageOutputV:
+          payload.voltageOutputV === null ? null : clampNumber(payload.voltageOutputV, 0, 1000),
+        frequencyHz:
+          payload.frequencyHz === null ? null : clampNumber(payload.frequencyHz, 0, 100),
+        batteryVoltageV:
+          payload.batteryVoltageV === null ? null : clampNumber(payload.batteryVoltageV, 0, 60),
+        runningHours:
+          payload.runningHours === null ? null : clampNumber(payload.runningHours, 0, 500000),
+        coolantTempC:
+          payload.coolantTempC === null ? null : clampNumber(payload.coolantTempC, 0, 150),
+        oilPressureBar:
+          payload.oilPressureBar === null ? null : clampNumber(payload.oilPressureBar, 0, 20),
+        voltageCheck: payload.voltageCheck,
+        batteryCondition: payload.batteryCondition,
+        batteryChargerCheck: payload.batteryChargerCheck,
+        engineOilLevel: payload.engineOilLevel,
+        coolantLevel: payload.coolantLevel,
+        beltHoseCheck: payload.beltHoseCheck,
+        atsModeCheck: payload.atsModeCheck,
+        airExhaustCheck: payload.airExhaustCheck,
+        testRunStatus: payload.testRunStatus,
         fuelStatus: calc.status,
         overallResult: payload.overallResult,
         issueDetails: sanitizeText(payload.issueDetails, FIELD_LIMITS.issueDetails),

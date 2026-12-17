@@ -300,6 +300,60 @@
           "type": "string",
           "enum": ["normal", "needs_improvement"]
         },
+        "voltageOutputV": {
+          "type": "number"
+        },
+        "frequencyHz": {
+          "type": "number"
+        },
+        "batteryVoltageV": {
+          "type": "number"
+        },
+        "runningHours": {
+          "type": "number"
+        },
+        "coolantTempC": {
+          "type": "number"
+        },
+        "oilPressureBar": {
+          "type": "number"
+        },
+        "voltageCheck": {
+          "type": "string",
+          "enum": ["normal", "abnormal"]
+        },
+        "batteryCondition": {
+          "type": "string",
+          "enum": ["normal", "abnormal"]
+        },
+        "batteryChargerCheck": {
+          "type": "string",
+          "enum": ["normal", "abnormal"]
+        },
+        "engineOilLevel": {
+          "type": "string",
+          "enum": ["normal", "abnormal"]
+        },
+        "coolantLevel": {
+          "type": "string",
+          "enum": ["normal", "abnormal"]
+        },
+        "beltHoseCheck": {
+          "type": "string",
+          "enum": ["normal", "abnormal"]
+        },
+        "atsModeCheck": {
+          "type": "string",
+          "enum": ["normal", "abnormal"]
+        },
+        "airExhaustCheck": {
+          "type": "string",
+          "enum": ["normal", "abnormal"]
+        },
+        "testRunStatus": {
+          "type": "string",
+          "enum": ["not_tested", "no_load", "with_load"]
+        },
         "fuelStatus": {
           "type": "string",
           "enum": ["sufficient", "watch", "refill", "urgent", "invalid_data", "pending"]

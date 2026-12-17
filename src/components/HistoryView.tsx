@@ -31,6 +31,12 @@ const FREQUENCY_LABELS = {
   refill_check: 'ตรวจหลังเติมน้ำมัน',
 };
 
+const TEST_RUN_LABELS = {
+  not_tested: 'ตรวจสภาพปกติ (ไม่สตาร์ท)',
+  no_load: 'ทดสอบเดินเครื่องเปล่า (No-Load)',
+  with_load: 'ทดสอบจ่ายโหลดจริง (With-Load)',
+};
+
 export const HistoryView: React.FC<HistoryViewProps> = ({
   generators,
   inspections,
@@ -230,6 +236,13 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                           </span>
                           )
                         </span>
+                        {(rec.voltageOutputV != null || rec.batteryVoltageV != null) && (
+                          <span className="font-mono-num text-slate-600 dark:text-slate-300">
+                            {rec.voltageOutputV != null && `ไฟ ${rec.voltageOutputV}V`}
+                            {rec.voltageOutputV != null && rec.batteryVoltageV != null && ' · '}
+                            {rec.batteryVoltageV != null && `แบต ${rec.batteryVoltageV}V`}
+                          </span>
+                        )}
                         <span>
                           รับทราบผล:{' '}
                           {rec.acknowledgedStatus === 'acknowledged' ? (
@@ -262,7 +275,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                         onClick={() => setExpandedId(isExpanded ? null : rec.id)}
                         className="inline-flex items-center gap-1 text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100 whitespace-nowrap"
                       >
-                        {isExpanded ? 'ซ่อนรายละเอียด' : 'ดูรายละเอียดครบ 3 ส่วน'}
+                        {isExpanded ? 'ซ่อนรายละเอียด' : 'ดูรายละเอียดครบ 4 ส่วน'}
                         {isExpanded ? (
                           <ChevronUp className="w-4 h-4" />
                         ) : (
@@ -273,7 +286,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                   </div>
 
                   {isExpanded && (
-                    <div className="px-6 py-5 bg-slate-50/70 dark:bg-slate-800/50 border-t border-slate-200 dark:border-slate-800 grid grid-cols-1 md:grid-cols-3 gap-6 text-xs">
+                    <div className="px-6 py-5 bg-slate-50/70 dark:bg-slate-800/50 border-t border-slate-200 dark:border-slate-800 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 text-xs">
                       <div className="space-y-2">
                         <h4 className="font-semibold text-slate-900 dark:text-slate-100">
                           ส่วนที่ 1: ข้อมูลเครื่อง
@@ -308,7 +321,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
 
                       <div className="space-y-2">
                         <h4 className="font-semibold text-slate-900 dark:text-slate-100">
-                          ส่วนที่ 2: ตรวจสภาพอุปกรณ์ 6 รายการ
+                          ส่วนที่ 2: ระบบน้ำมัน (6 รายการ)
                         </h4>
                         <div className="grid grid-cols-2 gap-y-1 gap-x-2 text-slate-600 dark:text-slate-400">
                           <div>
@@ -392,7 +405,118 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
 
                       <div className="space-y-2">
                         <h4 className="font-semibold text-slate-900 dark:text-slate-100">
-                          ส่วนที่ 3: สรุปผลและหลักฐาน
+                          ส่วนที่ 3: ไฟฟ้า แบตเตอรี่ และเครื่องยนต์
+                        </h4>
+                        {rec.voltageCheck === undefined &&
+                        rec.batteryCondition === undefined &&
+                        rec.voltageOutputV == null &&
+                        rec.batteryVoltageV == null ? (
+                          <p className="text-slate-500 dark:text-slate-400">
+                            รายการก่อนอัปเดต (ไม่ได้บันทึกข้อมูลส่วนนี้)
+                          </p>
+                        ) : (
+                          <div className="space-y-2 text-slate-600 dark:text-slate-400">
+                            {rec.testRunStatus && (
+                              <div>
+                                การทดสอบ:{' '}
+                                <span className="text-slate-900 dark:text-slate-100 font-medium">
+                                  {TEST_RUN_LABELS[rec.testRunStatus]}
+                                </span>
+                              </div>
+                            )}
+
+                            {(rec.voltageOutputV != null ||
+                              rec.frequencyHz != null ||
+                              rec.batteryVoltageV != null ||
+                              rec.runningHours != null ||
+                              rec.coolantTempC != null ||
+                              rec.oilPressureBar != null) && (
+                              <div className="grid grid-cols-2 gap-y-1 gap-x-2 font-mono-num pb-1.5 border-b border-slate-200 dark:border-slate-700">
+                                {rec.voltageOutputV != null && (
+                                  <div>
+                                    แรงดัน:{' '}
+                                    <strong className="text-slate-900 dark:text-slate-100">
+                                      {rec.voltageOutputV} V
+                                    </strong>
+                                  </div>
+                                )}
+                                {rec.frequencyHz != null && (
+                                  <div>
+                                    ความถี่:{' '}
+                                    <strong className="text-slate-900 dark:text-slate-100">
+                                      {rec.frequencyHz} Hz
+                                    </strong>
+                                  </div>
+                                )}
+                                {rec.batteryVoltageV != null && (
+                                  <div>
+                                    แบตเตอรี่:{' '}
+                                    <strong className="text-slate-900 dark:text-slate-100">
+                                      {rec.batteryVoltageV} V
+                                    </strong>
+                                  </div>
+                                )}
+                                {rec.runningHours != null && (
+                                  <div>
+                                    ชม.สะสม:{' '}
+                                    <strong className="text-slate-900 dark:text-slate-100">
+                                      {rec.runningHours.toLocaleString()} ชม.
+                                    </strong>
+                                  </div>
+                                )}
+                                {rec.coolantTempC != null && (
+                                  <div>
+                                    อุณหภูมิน้ำ:{' '}
+                                    <strong className="text-slate-900 dark:text-slate-100">
+                                      {rec.coolantTempC} °C
+                                    </strong>
+                                  </div>
+                                )}
+                                {rec.oilPressureBar != null && (
+                                  <div>
+                                    แรงดัน นมค.:{' '}
+                                    <strong className="text-slate-900 dark:text-slate-100">
+                                      {rec.oilPressureBar} Bar
+                                    </strong>
+                                  </div>
+                                )}
+                              </div>
+                            )}
+
+                            <div className="grid grid-cols-2 gap-y-1 gap-x-2">
+                              {[
+                                { label: 'ระบบไฟฟ้า', val: rec.voltageCheck },
+                                { label: 'แบตเตอรี่', val: rec.batteryCondition },
+                                { label: 'เครื่องชาร์จ', val: rec.batteryChargerCheck },
+                                { label: 'น้ำมันเครื่อง', val: rec.engineOilLevel },
+                                { label: 'น้ำหล่อเย็น', val: rec.coolantLevel },
+                                { label: 'สายพาน/ท่อ', val: rec.beltHoseCheck },
+                                { label: 'โหมด ATS', val: rec.atsModeCheck },
+                                { label: 'กรอง/ไอเสีย', val: rec.airExhaustCheck },
+                              ]
+                                .filter((item) => item.val !== undefined)
+                                .map((item) => (
+                                  <div key={item.label}>
+                                    {item.label}:{' '}
+                                    <strong
+                                      className={
+                                        item.val === 'abnormal'
+                                          ? 'text-red-700 dark:text-red-400'
+                                          : 'text-slate-900 dark:text-slate-100'
+                                      }
+                                    >
+                                      {item.val === 'normal' ? 'ปกติ' : 'ผิดปกติ'}
+                                    </strong>
+                                  </div>
+                                ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="space-y-2">
+                        <h4 className="font-semibold text-slate-900 dark:text-slate-100">
+                          ส่วนที่ 4: สรุปผลและหลักฐาน
                         </h4>
                         <div className="space-y-1.5 text-slate-600 dark:text-slate-400">
                           <div>

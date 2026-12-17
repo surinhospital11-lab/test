@@ -18,6 +18,8 @@ export type WaterContaminationStatus = 'none' | 'found' | 'not_checked';
 
 export type CleanlinessStatus = 'normal' | 'needs_improvement';
 
+export type TestRunStatus = 'not_tested' | 'no_load' | 'with_load';
+
 export type AcknowledgedStatus = 'pending' | 'acknowledged';
 
 export type StaffRole = 'viewer' | 'inspector' | 'supervisor' | 'admin';
@@ -99,6 +101,22 @@ export interface InspectionRecord {
   pipeJointCheck: BinaryCondition;
   waterContamination: WaterContaminationStatus;
   areaCleanliness: CleanlinessStatus;
+  // Part 3: Generator Electrical, Battery & Mechanical Checks
+  voltageOutputV?: number | null;
+  frequencyHz?: number | null;
+  batteryVoltageV?: number | null;
+  runningHours?: number | null;
+  coolantTempC?: number | null;
+  oilPressureBar?: number | null;
+  voltageCheck?: BinaryCondition;
+  batteryCondition?: BinaryCondition;
+  batteryChargerCheck?: BinaryCondition;
+  engineOilLevel?: BinaryCondition;
+  coolantLevel?: BinaryCondition;
+  beltHoseCheck?: BinaryCondition;
+  atsModeCheck?: BinaryCondition;
+  airExhaustCheck?: BinaryCondition;
+  testRunStatus?: TestRunStatus;
   fuelStatus: FuelStatus;
   overallResult: BinaryCondition;
   issueDetails: string;

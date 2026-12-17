@@ -85,7 +85,7 @@ export default function App() {
     if (system.permissions.canInspect) {
       items.push({
         id: 'inspect',
-        label: 'บันทึกตรวจเช็ก (3 ส่วน)',
+        label: 'บันทึกตรวจเช็ก (4 ส่วน)',
         breadcrumb: 'แบบฟอร์มตรวจเช็กประจำวัน',
         icon: ClipboardCheck,
       });

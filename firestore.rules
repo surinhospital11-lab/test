@@ -183,6 +183,10 @@ service cloud.firestore {
           'inspectionFrequency', 'machineStatus', 'tankCapacityLiters',
           'remainingFuelLiters', 'fuelPercent', 'tankCondition', 'leakCheck',
           'gaugeCheck', 'pipeJointCheck', 'waterContamination', 'areaCleanliness',
+          'voltageOutputV', 'frequencyHz', 'batteryVoltageV', 'runningHours',
+          'coolantTempC', 'oilPressureBar', 'voltageCheck', 'batteryCondition',
+          'batteryChargerCheck', 'engineOilLevel', 'coolantLevel', 'beltHoseCheck',
+          'atsModeCheck', 'airExhaustCheck', 'testRunStatus',
           'fuelStatus', 'overallResult', 'issueDetails', 'correctiveAction',
           'photoEvidenceNote', 'photoUrl', 'acknowledgedBy', 'acknowledgedStatus',
           'createdAt', 'updatedAt'
@@ -209,6 +213,21 @@ service cloud.firestore {
         && data.pipeJointCheck in ['normal', 'abnormal']
         && data.waterContamination in ['none', 'found', 'not_checked']
         && data.areaCleanliness in ['normal', 'needs_improvement']
+        && (!('voltageOutputV' in data) || data.voltageOutputV == null || (data.voltageOutputV is number && data.voltageOutputV >= 0 && data.voltageOutputV <= 1000))
+        && (!('frequencyHz' in data) || data.frequencyHz == null || (data.frequencyHz is number && data.frequencyHz >= 0 && data.frequencyHz <= 100))
+        && (!('batteryVoltageV' in data) || data.batteryVoltageV == null || (data.batteryVoltageV is number && data.batteryVoltageV >= 0 && data.batteryVoltageV <= 60))
+        && (!('runningHours' in data) || data.runningHours == null || (data.runningHours is number && data.runningHours >= 0 && data.runningHours <= 500000))
+        && (!('coolantTempC' in data) || data.coolantTempC == null || (data.coolantTempC is number && data.coolantTempC >= 0 && data.coolantTempC <= 150))
+        && (!('oilPressureBar' in data) || data.oilPressureBar == null || (data.oilPressureBar is number && data.oilPressureBar >= 0 && data.oilPressureBar <= 20))
+        && (!('voltageCheck' in data) || data.voltageCheck in ['normal', 'abnormal'])
+        && (!('batteryCondition' in data) || data.batteryCondition in ['normal', 'abnormal'])
+        && (!('batteryChargerCheck' in data) || data.batteryChargerCheck in ['normal', 'abnormal'])
+        && (!('engineOilLevel' in data) || data.engineOilLevel in ['normal', 'abnormal'])
+        && (!('coolantLevel' in data) || data.coolantLevel in ['normal', 'abnormal'])
+        && (!('beltHoseCheck' in data) || data.beltHoseCheck in ['normal', 'abnormal'])
+        && (!('atsModeCheck' in data) || data.atsModeCheck in ['normal', 'abnormal'])
+        && (!('airExhaustCheck' in data) || data.airExhaustCheck in ['normal', 'abnormal'])
+        && (!('testRunStatus' in data) || data.testRunStatus in ['not_tested', 'no_load', 'with_load'])
         && isValidFuelStatus(data.fuelStatus)
         && data.overallResult in ['normal', 'abnormal']
         && data.issueDetails is string && data.issueDetails.size() <= 1000
