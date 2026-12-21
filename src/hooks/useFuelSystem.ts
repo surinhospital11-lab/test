@@ -14,6 +14,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocs,
   limit,
   onSnapshot,
   orderBy,
@@ -690,10 +691,121 @@ export function useFuelSystem() {
     return HISTORICAL_INSPECTIONS.filter((r) => !existingIds.has(r.id)).length;
   }, [isCloudConnected, cloudGenerators.length, cloudInspections]);
 
+  const legacyInspectionsCount = useMemo(() => {
+    const histIds = new Set(HISTORICAL_INSPECTIONS.map((r) => r.id));
+    return inspections.filter((r) => !histIds.has(r.id)).length;
+  }, [inspections]);
+
+  const clearCloudInspectionsInternal = useCallback(async (): Promise<number> => {
+    let deletedCount = 0;
+    while (true) {
+      const snap = await getDocs(
+        query(collection(db, 'inspections'), where('hospitalId', '==', HOSPITAL_ID), limit(300))
+      );
+      if (snap.empty) break;
+
+      const ops: Array<{ col: 'inspections' | 'inspectionPhotos'; id: string }> = [];
+      for (const d of snap.docs) {
+        const data = d.data() as InspectionRecord;
+        if (Array.isArray(data.photoIds)) {
+          for (const pid of data.photoIds) {
+            if (pid) ops.push({ col: 'inspectionPhotos', id: pid });
+          }
+        }
+        ops.push({ col: 'inspections', id: d.id });
+        deletedCount += 1;
+      }
+
+      const CHUNK = 150;
+      for (let i = 0; i < ops.length; i += CHUNK) {
+        const batch = writeBatch(db);
+        for (const op of ops.slice(i, i + CHUNK)) {
+          batch.delete(doc(db, op.col, op.id));
+        }
+        await batch.commit();
+      }
+    }
+    return deletedCount;
+  }, []);
+
+  const deleteInspection = useCallback(
+    async (inspectionId: string) => {
+      if (!permissions.canDeleteInspections) {
+        showToast('error', 'เฉพาะผู้ดูแลระบบ (Admin) เท่านั้นที่ลบรายการตรวจเช็กได้');
+        return false;
+      }
+      const target = inspections.find((r) => r.id === inspectionId);
+
+      if (isCloudConnected && user) {
+        setActionBusy(true);
+        try {
+          const batch = writeBatch(db);
+          if (target?.photoIds && target.photoIds.length > 0) {
+            for (const pid of target.photoIds) {
+              batch.delete(doc(db, 'inspectionPhotos', pid));
+            }
+          }
+          batch.delete(doc(db, 'inspections', inspectionId));
+          await batch.commit();
+          showToast('success', 'ลบรายการตรวจเช็กเรียบร้อยแล้ว');
+          return true;
+        } catch (error) {
+          handleFirestoreError(error, OperationType.DELETE, `inspections/${inspectionId}`);
+          return false;
+        } finally {
+          setActionBusy(false);
+        }
+      }
+
+      setLocalInspections((prev) => prev.filter((r) => r.id !== inspectionId));
+      showToast('info', 'ลบรายการตรวจเช็กออกจากโหมดตัวอย่างแล้ว');
+      return true;
+    },
+    [permissions.canDeleteInspections, inspections, isCloudConnected, user, showToast]
+  );
+
+  const deleteAllInspections = useCallback(async () => {
+    if (!permissions.canDeleteInspections) {
+      showToast('error', 'เฉพาะผู้ดูแลระบบ (Admin) เท่านั้นที่ลบข้อมูลทั้งหมดได้');
+      return false;
+    }
+
+    if (isCloudConnected && user) {
+      setActionBusy(true);
+      try {
+        const deleted = await clearCloudInspectionsInternal();
+        showToast(
+          'success',
+          deleted > 0
+            ? `ลบข้อมูลการตรวจเช็กเก่าทั้งหมด (${deleted} รายการ) เรียบร้อยแล้ว`
+            : 'ไม่มีข้อมูลการตรวจเช็กในฐานข้อมูล'
+        );
+        return true;
+      } catch (error) {
+        handleFirestoreError(error, OperationType.DELETE, 'inspections');
+        return false;
+      } finally {
+        setActionBusy(false);
+      }
+    }
+
+    setLocalInspections([]);
+    showToast('info', 'ลบข้อมูลการตรวจเช็กทั้งหมดในโหมดตัวอย่างแล้ว');
+    return true;
+  }, [permissions.canDeleteInspections, isCloudConnected, user, clearCloudInspectionsInternal, showToast]);
+
   const importInspectionsBatch = useCallback(
-    async (records: InspectionRecord[], updateGeneratorsLatest = false) => {
+    async (
+      records: InspectionRecord[],
+      updateGeneratorsLatest = false,
+      replaceExisting = false
+    ) => {
       if (!permissions.canInspect) {
         showToast('error', 'บัญชีของคุณไม่มีสิทธิ์นำเข้าข้อมูลตรวจเช็ก');
+        return false;
+      }
+      if (replaceExisting && !permissions.canDeleteInspections) {
+        showToast('error', 'เฉพาะผู้ดูแลระบบ (Admin) เท่านั้นที่ลบข้อมูลเก่าเพื่อแทนที่ได้');
         return false;
       }
       if (records.length === 0) {
@@ -701,16 +813,48 @@ export function useFuelSystem() {
         return false;
       }
 
-      if (isCloudConnected && cloudGenerators.length > 0 && user) {
-        const existingIds = new Set(cloudInspections.map((r) => r.id));
-        const toCreate = records.filter((r) => !existingIds.has(r.id));
-        if (toCreate.length === 0) {
-          showToast('info', 'ข้อมูลชุดนี้มีอยู่ในฐานข้อมูลครบถ้วนแล้ว');
-          return true;
+      if (isCloudConnected && user) {
+        if (cloudGenerators.length === 0 && !permissions.canSeedDatabase) {
+          showToast('error', 'กรุณาให้ผู้ดูแลระบบนำเข้าทะเบียนเครื่องทั้ง 10 เครื่องก่อน');
+          return false;
         }
 
         setActionBusy(true);
         try {
+          // Ensure generators exist in cloud before creating inspection records (required by firestore.rules)
+          if (cloudGenerators.length === 0 && permissions.canSeedDatabase) {
+            const seedBatch = writeBatch(db);
+            for (const gen of INITIAL_SURIN_GENERATORS) {
+              seedBatch.set(doc(db, 'generators', gen.id), {
+                ...gen,
+                updatedByUid: user.uid,
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              });
+            }
+            seedBatch.set(doc(db, 'hospitalSettings', HOSPITAL_ID), {
+              ...DEFAULT_HOSPITAL_SETTINGS,
+              updatedByUid: user.uid,
+              updatedAt: serverTimestamp(),
+            });
+            await seedBatch.commit();
+          }
+
+          let deletedCount = 0;
+          if (replaceExisting) {
+            deletedCount = await clearCloudInspectionsInternal();
+          }
+
+          const existingIds = replaceExisting
+            ? new Set<string>()
+            : new Set(cloudInspections.map((r) => r.id));
+          const toCreate = records.filter((r) => !existingIds.has(r.id));
+
+          if (toCreate.length === 0 && !replaceExisting) {
+            showToast('info', 'ข้อมูลชุดนี้มีอยู่ในฐานข้อมูลครบถ้วนแล้ว');
+            return true;
+          }
+
           const CHUNK_SIZE = 150;
           for (let i = 0; i < toCreate.length; i += CHUNK_SIZE) {
             const chunk = toCreate.slice(i, i + CHUNK_SIZE);
@@ -728,7 +872,7 @@ export function useFuelSystem() {
             await batch.commit();
           }
 
-          if (updateGeneratorsLatest) {
+          if (updateGeneratorsLatest && toCreate.length > 0) {
             const latestByGen = new Map<string, InspectionRecord>();
             for (const rec of toCreate) {
               const prev = latestByGen.get(rec.generatorId);
@@ -754,7 +898,7 @@ export function useFuelSystem() {
                   lastCheckedAt: sanitizeText(checkedDisplay, FIELD_LIMITS.lastCheckedAt),
                   lastInspectorName: sanitizeText(rec.inspectorName, FIELD_LIMITS.inspectorName),
                   notes: sanitizeText(
-                    rec.issueDetails || 'อัปเดตจากการนำเข้าข้อมูล Google Sheets',
+                    rec.issueDetails || 'ตรวจเช็กปกติตามรอบล่าสุด (นำเข้าข้อมูลย้อนหลัง)',
                     FIELD_LIMITS.notes
                   ),
                   updatedByUid: user.uid,
@@ -767,7 +911,9 @@ export function useFuelSystem() {
 
           showToast(
             'success',
-            `นำเข้าประวัติตรวจเช็ก ${toCreate.length} รายการลงฐานข้อมูล Firebase เรียบร้อยแล้ว`
+            replaceExisting
+              ? `ลบข้อมูลเก่า (${deletedCount} รายการ) และนำเข้าข้อมูลใหม่ ${toCreate.length} รายการเรียบร้อยแล้ว`
+              : `นำเข้าประวัติตรวจเช็ก ${toCreate.length} รายการลงฐานข้อมูล Firebase เรียบร้อยแล้ว`
           );
           return true;
         } catch (error) {
@@ -778,21 +924,29 @@ export function useFuelSystem() {
         }
       }
 
-      // Local preview merge
-      setLocalInspections((prev) => {
-        const existingIds = new Set(prev.map((r) => r.id));
-        const additions = records.filter((r) => !existingIds.has(r.id));
-        return [...additions, ...prev];
-      });
-      showToast('info', `นำเข้าประวัติ ${records.length} รายการในโหมดตัวอย่างแล้ว`);
+      // Local preview merge or replace
+      if (replaceExisting) {
+        setLocalInspections(records);
+        showToast('info', `ล้างข้อมูลเก่าและนำเข้าประวัติใหม่ ${records.length} รายการในโหมดตัวอย่างแล้ว`);
+      } else {
+        setLocalInspections((prev) => {
+          const existingIds = new Set(prev.map((r) => r.id));
+          const additions = records.filter((r) => !existingIds.has(r.id));
+          return [...additions, ...prev];
+        });
+        showToast('info', `นำเข้าประวัติ ${records.length} รายการในโหมดตัวอย่างแล้ว`);
+      }
       return true;
     },
     [
       permissions.canInspect,
+      permissions.canDeleteInspections,
+      permissions.canSeedDatabase,
       isCloudConnected,
       cloudGenerators.length,
       user,
       cloudInspections,
+      clearCloudInspectionsInternal,
       showToast,
     ]
   );
@@ -800,8 +954,12 @@ export function useFuelSystem() {
   const importHistoricalInspections = useCallback(async () => {
     const existingIds = new Set(cloudInspections.map((r) => r.id));
     const missing = HISTORICAL_INSPECTIONS.filter((r) => !existingIds.has(r.id));
-    return importInspectionsBatch(missing, false);
+    return importInspectionsBatch(missing, false, false);
   }, [cloudInspections, importInspectionsBatch]);
+
+  const replaceAllWithHistoricalInspections = useCallback(async () => {
+    return importInspectionsBatch(HISTORICAL_INSPECTIONS, true, true);
+  }, [importInspectionsBatch]);
 
   const submitInspection = useCallback(
     async (payload: NewInspectionPayload) => {
@@ -1421,6 +1579,7 @@ export function useFuelSystem() {
     isCloudConnected,
     needsCloudSeed,
     missingHistoricalCount,
+    legacyInspectionsCount,
     loadingCloud,
     actionBusy,
     signInBusy,
@@ -1441,7 +1600,10 @@ export function useFuelSystem() {
     handleSignOut,
     seedInitialGenerators,
     importHistoricalInspections,
+    replaceAllWithHistoricalInspections,
     importInspectionsBatch,
+    deleteInspection,
+    deleteAllInspections,
     submitInspection,
     loadInspectionPhotos,
     recordRefill,

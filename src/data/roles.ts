@@ -9,6 +9,7 @@ export interface RolePermissions {
   canEditSpecs: boolean;
   canManageUsers: boolean;
   canSeedDatabase: boolean;
+  canDeleteInspections: boolean;
 }
 
 export const ROLE_META: Record<
@@ -60,6 +61,7 @@ export function getRolePermissions(role: StaffRole): RolePermissions {
         canEditSpecs: true,
         canManageUsers: true,
         canSeedDatabase: true,
+        canDeleteInspections: true,
       };
     case 'supervisor':
       return {
@@ -71,6 +73,7 @@ export function getRolePermissions(role: StaffRole): RolePermissions {
         canEditSpecs: false,
         canManageUsers: false,
         canSeedDatabase: false,
+        canDeleteInspections: false,
       };
     case 'inspector':
       return {
@@ -82,6 +85,7 @@ export function getRolePermissions(role: StaffRole): RolePermissions {
         canEditSpecs: false,
         canManageUsers: false,
         canSeedDatabase: false,
+        canDeleteInspections: false,
       };
     case 'viewer':
     default:
@@ -94,6 +98,7 @@ export function getRolePermissions(role: StaffRole): RolePermissions {
         canEditSpecs: false,
         canManageUsers: false,
         canSeedDatabase: false,
+        canDeleteInspections: false,
       };
   }
 }
@@ -108,6 +113,7 @@ export const PERMISSION_MATRIX_ROWS: {
   { capability: 'ลงชื่อรับทราบผลการตรวจสอบ (หัวหน้างาน)', key: 'canAcknowledge' },
   { capability: 'ตั้งค่ารอบการตรวจเช็กและเกณฑ์แจ้งเตือน', key: 'canEditSettings' },
   { capability: 'แก้ไขทะเบียนเครื่อง (ยี่ห้อ / อาคาร / ความจุถัง)', key: 'canEditSpecs' },
+  { capability: 'ลบประวัติการตรวจเช็กเครื่องกำเนิดไฟฟ้า', key: 'canDeleteInspections' },
   { capability: 'จัดการผู้ใช้งาน กำหนดสิทธิ์ และระงับบัญชี', key: 'canManageUsers' },
 ];
 

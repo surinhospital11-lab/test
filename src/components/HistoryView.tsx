@@ -18,7 +18,9 @@ import {
   List,
   Loader2,
   Minus,
+  RefreshCw,
   Server,
+  Trash2,
   Upload,
   X,
 } from 'lucide-react';
@@ -54,10 +56,19 @@ interface HistoryViewProps {
   defaultSupervisorName: string;
   canAcknowledge: boolean;
   canInspect: boolean;
+  canDelete?: boolean;
   actionBusy: boolean;
   missingHistoricalCount?: number;
+  legacyInspectionsCount?: number;
   onImportHistorical?: () => Promise<boolean>;
-  onImportTsvRecords?: (records: InspectionRecord[], updateGenerators?: boolean) => Promise<boolean>;
+  onReplaceWithHistorical?: () => Promise<boolean>;
+  onImportTsvRecords?: (
+    records: InspectionRecord[],
+    updateGenerators?: boolean,
+    replaceExisting?: boolean
+  ) => Promise<boolean>;
+  onDeleteInspection?: (inspectionId: string) => Promise<boolean>;
+  onDeleteAllInspections?: () => Promise<boolean>;
   onLoadPhotos: (photoIds: string[]) => Promise<InspectionPhoto[]>;
   onAcknowledge: (inspectionId: string, supervisorName: string) => Promise<boolean>;
   onStartNewInspection: (generatorId?: string) => void;
@@ -104,9 +115,11 @@ interface InspectionRecordRowProps {
   onLoadPhotos: (photoIds: string[]) => Promise<InspectionPhoto[]>;
   onOpenLightbox: (record: InspectionRecord, startIndex?: number) => void;
   canAcknowledge: boolean;
+  canDelete?: boolean;
   actionBusy: boolean;
   supervisorInput: string;
   onAcknowledge: (inspectionId: string, supervisorName: string) => Promise<boolean>;
+  onRequestDelete?: (record: InspectionRecord) => void;
   compactHeader?: boolean;
 }
 
@@ -118,9 +131,11 @@ const InspectionRecordRow: React.FC<InspectionRecordRowProps> = ({
   onLoadPhotos,
   onOpenLightbox,
   canAcknowledge,
+  canDelete = false,
   actionBusy,
   supervisorInput,
   onAcknowledge,
+  onRequestDelete,
   compactHeader = false,
 }) => {
   const meta = FUEL_STATUS_META[rec.fuelStatus];
@@ -253,6 +268,18 @@ const InspectionRecordRow: React.FC<InspectionRecordRowProps> = ({
             >
               <FileCheck2 className="w-3.5 h-3.5" />
               ลงชื่อรับทราบผล
+            </button>
+          )}
+          {canDelete && onRequestDelete && (
+            <button
+              type="button"
+              disabled={actionBusy}
+              onClick={() => onRequestDelete(rec)}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-red-700 dark:text-red-400 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 rounded-lg hover:bg-red-100 dark:hover:bg-red-950/70 disabled:opacity-50 whitespace-nowrap"
+              title="ลบรายการตรวจเช็กนี้"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              ลบ
             </button>
           )}
           <button
@@ -686,10 +713,15 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
   defaultSupervisorName,
   canAcknowledge,
   canInspect,
+  canDelete = false,
   actionBusy,
   missingHistoricalCount = 0,
+  legacyInspectionsCount = 0,
   onImportHistorical,
+  onReplaceWithHistorical,
   onImportTsvRecords,
+  onDeleteInspection,
+  onDeleteAllInspections,
   onLoadPhotos,
   onAcknowledge,
   onStartNewInspection,
@@ -697,6 +729,14 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
   const [activeTab, setActiveTab] = useState<HistoryTab>('weekly_matrix');
   const [supervisorInput, setSupervisorInput] = useState<string>(defaultSupervisorName);
   const [expandedId, setExpandedId] = useState<string | null>(null);
+
+  // In-app Confirm Dialog State
+  const [confirmAction, setConfirmAction] = useState<
+    | { type: 'delete_one'; record: InspectionRecord }
+    | { type: 'delete_all' }
+    | { type: 'replace_historical' }
+    | null
+  >(null);
 
   // Lightbox Modal State
   const [lightboxState, setLightboxState] = useState<{
@@ -708,7 +748,8 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
   // Google Sheets / TSV Import Modal State
   const [showTsvModal, setShowTsvModal] = useState(false);
   const [tsvInput, setTsvInput] = useState('');
-  const [updateGeneratorsLatest, setUpdateGeneratorsLatest] = useState(false);
+  const [updateGeneratorsLatest, setUpdateGeneratorsLatest] = useState(true);
+  const [replaceExistingBeforeImport, setReplaceExistingBeforeImport] = useState(false);
 
   const parsedTsv = useMemo(
     () => (tsvInput.trim() ? parseGoogleSheetTsv(tsvInput, generators, settings) : null),
@@ -973,31 +1014,48 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
         </div>
       </div>
 
-      {/* One-Click Historical Batch Import Banner */}
-      {canInspect && missingHistoricalCount > 0 && onImportHistorical && (
-        <section className="bg-accent-soft border border-accent/30 rounded-xl px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      {/* One-Click Historical Replace / Import & Cleanup Banner */}
+      {canInspect && (missingHistoricalCount > 0 || (canDelete && legacyInspectionsCount > 0)) && (
+        <section className="bg-accent-soft border border-accent/30 rounded-xl px-5 py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="flex items-start gap-3">
             <Database className="w-5 h-5 text-accent shrink-0 mt-0.5" />
             <div>
               <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                พบข้อมูลตรวจเช็กย้อนหลัง {missingHistoricalCount} รายการ (11 ส.ค. – 10 ธ.ค. 2569)
+                {legacyInspectionsCount > 0
+                  ? `พบข้อมูลเก่า/ทดสอบในระบบ ${legacyInspectionsCount} รายการ และข้อมูลชุดใหม่ 176 รายการ (11 ส.ค. – 10 ธ.ค. 2569)`
+                  : `พบข้อมูลตรวจเช็กย้อนหลัง ${missingHistoricalCount} รายการ (11 ส.ค. – 10 ธ.ค. 2569)`}
               </p>
               <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
-                ข้อมูลจากแบบฟอร์ม Google Forms เดิมของโรงพยาบาลสุรินทร์ พร้อมนำเข้าสู่ฐานข้อมูล Firebase โดยไม่ซ้ำซ้อน
+                {canDelete
+                  ? 'สามารถกดปุ่มด้านขวาเพื่อลบข้อมูลเก่าทั้งหมดทิ้ง แล้วนำเข้าข้อมูลจริงจากแบบฟอร์มทั้ง 176 รายการแทนที่ทันที'
+                  : 'ข้อมูลจากแบบฟอร์ม Google Forms เดิมของโรงพยาบาลสุรินทร์ พร้อมนำเข้าสู่ฐานข้อมูล Firebase โดยไม่ซ้ำซ้อน'}
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            disabled={actionBusy}
-            onClick={() => void onImportHistorical()}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold rounded-lg btn-accent disabled:opacity-50 whitespace-nowrap shrink-0"
-          >
-            <Upload className="w-3.5 h-3.5" />
-            {actionBusy
-              ? 'กำลังนำเข้าข้อมูล...'
-              : `นำเข้าข้อมูลย้อนหลัง ${missingHistoricalCount} รายการลงฐานข้อมูล`}
-          </button>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {canDelete && onReplaceWithHistorical && (
+              <button
+                type="button"
+                disabled={actionBusy}
+                onClick={() => setConfirmAction({ type: 'replace_historical' })}
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg btn-accent disabled:opacity-50 whitespace-nowrap"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                {actionBusy ? 'กำลังดำเนินการ...' : 'ลบข้อมูลเก่าและนำเข้า 176 รายการ'}
+              </button>
+            )}
+            {missingHistoricalCount > 0 && onImportHistorical && (
+              <button
+                type="button"
+                disabled={actionBusy}
+                onClick={() => void onImportHistorical()}
+                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-50 whitespace-nowrap"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                นำเข้าเฉพาะที่ขาด ({missingHistoricalCount})
+              </button>
+            )}
+          </div>
         </section>
       )}
 
@@ -1048,7 +1106,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
           })}
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
           {canInspect && onImportTsvRecords && (
             <button
               type="button"
@@ -1057,6 +1115,18 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
             >
               <FileSpreadsheet className="w-3.5 h-3.5 text-accent" />
               นำเข้าจาก Sheets / TSV
+            </button>
+          )}
+
+          {canDelete && onDeleteAllInspections && inspections.length > 0 && (
+            <button
+              type="button"
+              disabled={actionBusy}
+              onClick={() => setConfirmAction({ type: 'delete_all' })}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-red-700 dark:text-red-400 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 rounded-lg hover:bg-red-100 dark:hover:bg-red-950/70 disabled:opacity-50 whitespace-nowrap"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              ลบข้อมูลตรวจเช็กทั้งหมด
             </button>
           )}
 
@@ -1399,9 +1469,13 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                       onLoadPhotos={onLoadPhotos}
                       onOpenLightbox={handleOpenLightbox}
                       canAcknowledge={canAcknowledge}
+                      canDelete={canDelete}
                       actionBusy={actionBusy}
                       supervisorInput={supervisorInput}
                       onAcknowledge={onAcknowledge}
+                      onRequestDelete={(targetRec) =>
+                        setConfirmAction({ type: 'delete_one', record: targetRec })
+                      }
                     />
                   ))}
                 </div>
@@ -1607,9 +1681,13 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                             onLoadPhotos={onLoadPhotos}
                             onOpenLightbox={handleOpenLightbox}
                             canAcknowledge={canAcknowledge}
+                            canDelete={canDelete}
                             actionBusy={actionBusy}
                             supervisorInput={supervisorInput}
                             onAcknowledge={onAcknowledge}
+                            onRequestDelete={(targetRec) =>
+                              setConfirmAction({ type: 'delete_one', record: targetRec })
+                            }
                           />
                         ))}
                       </div>
@@ -1837,9 +1915,13 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                     onLoadPhotos={onLoadPhotos}
                     onOpenLightbox={handleOpenLightbox}
                     canAcknowledge={canAcknowledge}
+                    canDelete={canDelete}
                     actionBusy={actionBusy}
                     supervisorInput={supervisorInput}
                     onAcknowledge={onAcknowledge}
+                    onRequestDelete={(targetRec) =>
+                      setConfirmAction({ type: 'delete_one', record: targetRec })
+                    }
                   />
                 ))}
               </div>
@@ -1973,14 +2055,26 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                     </div>
                   )}
 
-                  <label className="inline-flex items-center gap-2 text-slate-700 dark:text-slate-300 cursor-pointer pt-1">
-                    <input
-                      type="checkbox"
-                      checked={updateGeneratorsLatest}
-                      onChange={(e) => setUpdateGeneratorsLatest(e.target.checked)}
-                    />
-                    <span>อัปเดตระดับน้ำมันล่าสุดของเครื่องจากแถวล่าสุดด้วย</span>
-                  </label>
+                  <div className="space-y-2 pt-1">
+                    <label className="flex items-center gap-2 text-slate-700 dark:text-slate-300 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={updateGeneratorsLatest}
+                        onChange={(e) => setUpdateGeneratorsLatest(e.target.checked)}
+                      />
+                      <span>อัปเดตระดับน้ำมันล่าสุดของเครื่องจากแถวล่าสุดด้วย</span>
+                    </label>
+                    {canDelete && (
+                      <label className="flex items-center gap-2 text-red-700 dark:text-red-400 cursor-pointer font-medium">
+                        <input
+                          type="checkbox"
+                          checked={replaceExistingBeforeImport}
+                          onChange={(e) => setReplaceExistingBeforeImport(e.target.checked)}
+                        />
+                        <span>ลบข้อมูลตรวจเช็กเก่าทั้งหมดทิ้งก่อนนำเข้าชุดใหม่นี้</span>
+                      </label>
+                    )}
+                  </div>
                 </div>
               )}
             </div>
@@ -1998,9 +2092,14 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                 disabled={actionBusy || !parsedTsv || parsedTsv.records.length === 0}
                 onClick={async () => {
                   if (!parsedTsv || parsedTsv.records.length === 0) return;
-                  const ok = await onImportTsvRecords(parsedTsv.records, updateGeneratorsLatest);
+                  const ok = await onImportTsvRecords(
+                    parsedTsv.records,
+                    updateGeneratorsLatest,
+                    replaceExistingBeforeImport
+                  );
                   if (ok) {
                     setTsvInput('');
+                    setReplaceExistingBeforeImport(false);
                     setShowTsvModal(false);
                   }
                 }}
@@ -2009,7 +2108,124 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                 <Upload className="w-3.5 h-3.5" />
                 {actionBusy
                   ? 'กำลังนำเข้าข้อมูล...'
+                  : replaceExistingBeforeImport
+                  ? `ลบของเก่าและนำเข้า ${parsedTsv?.records.length || 0} รายการ`
                   : `นำเข้า ${parsedTsv?.records.length || 0} รายการลงระบบ`}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Confirmation Modal for Delete / Replace Actions */}
+      {confirmAction && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl w-full max-w-md shadow-xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2 text-slate-900 dark:text-slate-100 font-semibold text-sm">
+                <AlertTriangle
+                  className={`w-4 h-4 shrink-0 ${
+                    confirmAction.type === 'replace_historical'
+                      ? 'text-amber-600 dark:text-amber-400'
+                      : 'text-red-600 dark:text-red-400'
+                  }`}
+                />
+                <span>
+                  {confirmAction.type === 'delete_one'
+                    ? 'ยืนยันการลบรายการตรวจเช็ก'
+                    : confirmAction.type === 'delete_all'
+                    ? 'ยืนยันการลบข้อมูลตรวจเช็กทั้งหมด'
+                    : 'ยืนยันลบข้อมูลเก่าและนำเข้า 176 รายการใหม่'}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setConfirmAction(null)}
+                className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded-lg"
+                aria-label="ปิดหน้าต่างยืนยัน"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 text-xs text-slate-600 dark:text-slate-300 space-y-2">
+              {confirmAction.type === 'delete_one' ? (
+                <>
+                  <p>คุณต้องการลบประวัติการตรวจเช็กเครื่องกำเนิดไฟฟ้ารายการนี้ใช่หรือไม่?</p>
+                  <div className="bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 rounded-lg p-3 space-y-1 text-slate-800 dark:text-slate-200">
+                    <div className="font-semibold">
+                      {confirmAction.record.generatorName} — {confirmAction.record.building}
+                    </div>
+                    <div className="font-mono-num">
+                      วันที่ {formatThaiShortDate(confirmAction.record.inspectionDate)} เวลา{' '}
+                      {confirmAction.record.inspectionTime} น.
+                    </div>
+                    <div>ผู้ตรวจ: {confirmAction.record.inspectorName}</div>
+                  </div>
+                </>
+              ) : confirmAction.type === 'delete_all' ? (
+                <p>
+                  ระบบจะลบประวัติการตรวจเช็กเครื่องกำเนิดไฟฟ้าทั้งหมดในระบบจำนวน{' '}
+                  <strong className="font-mono-num text-red-700 dark:text-red-400">
+                    {inspections.length} รายการ
+                  </strong>{' '}
+                  (รวมถึงรูปภาพหลักฐานที่แนบไว้) การดำเนินการนี้ไม่สามารถย้อนกลับได้
+                </p>
+              ) : (
+                <p>
+                  ระบบจะลบข้อมูลการตรวจเช็กเก่าทั้งหมด ({inspections.length} รายการ) ทิ้งก่อน แล้วนำเข้าข้อมูลชุดใหม่จำนวน{' '}
+                  <strong className="font-mono-num text-slate-900 dark:text-slate-100">
+                    176 รายการ (11 ส.ค. – 10 ธ.ค. 2569)
+                  </strong>{' '}
+                  พร้อมอัปเดตสถานะน้ำมันล่าสุดของเครื่องทั้ง 10 เครื่องให้ตรงกับข้อมูลล่าสุด
+                </p>
+              )}
+            </div>
+
+            <div className="px-5 py-3.5 bg-slate-50/70 dark:bg-slate-800/40 border-t border-slate-200 dark:border-slate-800 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={actionBusy}
+                onClick={() => setConfirmAction(null)}
+                className="px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-50"
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="button"
+                disabled={actionBusy}
+                onClick={async () => {
+                  let ok = false;
+                  if (confirmAction.type === 'delete_one' && onDeleteInspection) {
+                    ok = await onDeleteInspection(confirmAction.record.id);
+                  } else if (confirmAction.type === 'delete_all' && onDeleteAllInspections) {
+                    ok = await onDeleteAllInspections();
+                  } else if (
+                    confirmAction.type === 'replace_historical' &&
+                    onReplaceWithHistorical
+                  ) {
+                    ok = await onReplaceWithHistorical();
+                  }
+                  if (ok) setConfirmAction(null);
+                }}
+                className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg disabled:opacity-50 ${
+                  confirmAction.type === 'replace_historical'
+                    ? 'btn-accent'
+                    : 'bg-red-600 hover:bg-red-700 text-white'
+                }`}
+              >
+                {confirmAction.type === 'replace_historical' ? (
+                  <RefreshCw className="w-3.5 h-3.5" />
+                ) : (
+                  <Trash2 className="w-3.5 h-3.5" />
+                )}
+                {actionBusy
+                  ? 'กำลังดำเนินการ...'
+                  : confirmAction.type === 'delete_one'
+                  ? 'ยืนยันลบรายการนี้'
+                  : confirmAction.type === 'delete_all'
+                  ? 'ยืนยันลบทั้งหมด'
+                  : 'ยืนยันลบของเก่าและนำเข้าใหม่'}
               </button>
             </div>
           </div>

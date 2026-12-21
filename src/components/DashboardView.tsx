@@ -27,9 +27,11 @@ interface DashboardViewProps {
   permissions: RolePermissions;
   needsCloudSeed: boolean;
   missingHistoricalCount?: number;
+  legacyInspectionsCount?: number;
   actionBusy: boolean;
   onSeedCloud: () => void;
   onImportHistorical?: () => void;
+  onReplaceWithHistorical?: () => void;
   onStartInspection: (generatorId: string) => void;
   onEditGenerator: (generatorId: string) => void;
   onOpenRefill: (generatorId: string) => void;
@@ -46,9 +48,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   permissions,
   needsCloudSeed,
   missingHistoricalCount = 0,
+  legacyInspectionsCount = 0,
   actionBusy,
   onSeedCloud,
   onImportHistorical,
+  onReplaceWithHistorical,
   onStartInspection,
   onEditGenerator,
   onOpenRefill,
@@ -224,30 +228,50 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
       )}
 
-      {/* Historical Inspections Cloud Import Shortcut */}
-      {!needsCloudSeed && missingHistoricalCount > 0 && permissions.canInspect && onImportHistorical && (
-        <div className="bg-accent-soft border border-accent/30 rounded-xl px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex items-start gap-3">
-            <Database className="w-5 h-5 text-accent shrink-0 mt-0.5" />
-            <div>
-              <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                พบประวัติตรวจเช็กย้อนหลัง {missingHistoricalCount} รายการ (ส.ค.–ธ.ค. 2569)
-              </p>
-              <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
-                บันทึกการตรวจย้อนหลังจาก Google Forms ของเจ้าหน้าที่ทั้ง 3 ท่าน พร้อมนำเข้าสู่ฐานข้อมูล Firebase ในคลิกเดียว
-              </p>
+      {/* Historical Inspections Cloud Import / Replace Shortcut */}
+      {!needsCloudSeed &&
+        permissions.canInspect &&
+        (missingHistoricalCount > 0 || (permissions.canDeleteInspections && legacyInspectionsCount > 0)) && (
+          <div className="bg-accent-soft border border-accent/30 rounded-xl px-5 py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div className="flex items-start gap-3">
+              <Database className="w-5 h-5 text-accent shrink-0 mt-0.5" />
+              <div>
+                <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  {legacyInspectionsCount > 0
+                    ? `พบข้อมูลเก่าในระบบ ${legacyInspectionsCount} รายการ และข้อมูลตรวจเช็กย้อนหลัง 176 รายการ (ส.ค.–ธ.ค. 2569)`
+                    : `พบประวัติตรวจเช็กย้อนหลัง ${missingHistoricalCount} รายการ (ส.ค.–ธ.ค. 2569)`}
+                </p>
+                <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
+                  {permissions.canDeleteInspections
+                    ? 'สามารถกดปุ่มด้านขวาเพื่อลบข้อมูลเก่าทั้งหมดทิ้ง แล้วนำเข้าข้อมูลจริงจากแบบฟอร์มทั้ง 176 รายการแทนที่ทันที'
+                    : 'บันทึกการตรวจย้อนหลังจาก Google Forms ของเจ้าหน้าที่ทั้ง 3 ท่าน พร้อมนำเข้าสู่ฐานข้อมูล Firebase ในคลิกเดียว'}
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {permissions.canDeleteInspections && onReplaceWithHistorical && (
+                <button
+                  type="button"
+                  disabled={actionBusy}
+                  onClick={onReplaceWithHistorical}
+                  className="px-4 py-2 text-xs sm:text-sm font-medium rounded-lg btn-accent disabled:opacity-50 transition-colors whitespace-nowrap"
+                >
+                  {actionBusy ? 'กำลังดำเนินการ...' : 'ลบข้อมูลเก่าและนำเข้า 176 รายการ'}
+                </button>
+              )}
+              {missingHistoricalCount > 0 && onImportHistorical && (
+                <button
+                  type="button"
+                  disabled={actionBusy}
+                  onClick={onImportHistorical}
+                  className="px-4 py-2 text-xs sm:text-sm font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-50 transition-colors whitespace-nowrap"
+                >
+                  {actionBusy ? 'กำลังนำเข้าข้อมูล...' : `นำเข้าเฉพาะที่ขาด (${missingHistoricalCount})`}
+                </button>
+              )}
             </div>
           </div>
-          <button
-            type="button"
-            disabled={actionBusy}
-            onClick={onImportHistorical}
-            className="px-4 py-2 text-sm font-medium rounded-lg btn-accent disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
-          >
-            {actionBusy ? 'กำลังนำเข้าข้อมูล...' : 'นำเข้าลงฐานข้อมูล'}
-          </button>
-        </div>
-      )}
+        )}
 
       {/* 4-Column Flat KPI Strip */}
       <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-slate-200 dark:divide-slate-800">

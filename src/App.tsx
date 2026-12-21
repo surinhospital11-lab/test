@@ -453,9 +453,11 @@ export default function App() {
               permissions={system.permissions}
               needsCloudSeed={system.needsCloudSeed}
               missingHistoricalCount={system.missingHistoricalCount}
+              legacyInspectionsCount={system.legacyInspectionsCount}
               actionBusy={system.actionBusy}
               onSeedCloud={system.seedInitialGenerators}
               onImportHistorical={system.importHistoricalInspections}
+              onReplaceWithHistorical={system.replaceAllWithHistoricalInspections}
               onStartInspection={handleStartInspection}
               onEditGenerator={handleEditGenerator}
               onOpenRefill={handleOpenRefill}
@@ -494,10 +496,15 @@ export default function App() {
               defaultSupervisorName={staffDisplayName}
               canAcknowledge={system.permissions.canAcknowledge}
               canInspect={system.permissions.canInspect}
+              canDelete={system.permissions.canDeleteInspections}
               actionBusy={system.actionBusy}
               missingHistoricalCount={system.missingHistoricalCount}
+              legacyInspectionsCount={system.legacyInspectionsCount}
               onImportHistorical={system.importHistoricalInspections}
+              onReplaceWithHistorical={system.replaceAllWithHistoricalInspections}
               onImportTsvRecords={system.importInspectionsBatch}
+              onDeleteInspection={system.deleteInspection}
+              onDeleteAllInspections={system.deleteAllInspections}
               onLoadPhotos={system.loadInspectionPhotos}
               onAcknowledge={system.acknowledgeInspection}
               onStartNewInspection={(generatorId) => handleStartInspection(generatorId)}
