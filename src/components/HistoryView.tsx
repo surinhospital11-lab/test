@@ -9,14 +9,18 @@ import {
   ChevronRight,
   ChevronUp,
   ClipboardCheck,
+  Database,
   Download,
   ExternalLink,
   FileCheck2,
+  FileSpreadsheet,
   Images,
   List,
   Loader2,
   Minus,
   Server,
+  Upload,
+  X,
 } from 'lucide-react';
 import {
   FUEL_STATUS_META,
@@ -26,9 +30,11 @@ import {
   escapeCsvCell,
   Generator,
   getSafeHttpUrl,
+  HospitalSettings,
   InspectionPhoto,
   InspectionRecord,
 } from '../types/generator';
+import { parseGoogleSheetTsv } from '../utils/sheetImporter';
 import {
   buildRecentWeeks,
   extractAvailableWeeks,
@@ -44,10 +50,14 @@ interface HistoryViewProps {
   generators: Generator[];
   inspections: InspectionRecord[];
   photoCache: Record<string, InspectionPhoto>;
+  settings?: HospitalSettings;
   defaultSupervisorName: string;
   canAcknowledge: boolean;
   canInspect: boolean;
   actionBusy: boolean;
+  missingHistoricalCount?: number;
+  onImportHistorical?: () => Promise<boolean>;
+  onImportTsvRecords?: (records: InspectionRecord[], updateGenerators?: boolean) => Promise<boolean>;
   onLoadPhotos: (photoIds: string[]) => Promise<InspectionPhoto[]>;
   onAcknowledge: (inspectionId: string, supervisorName: string) => Promise<boolean>;
   onStartNewInspection: (generatorId?: string) => void;
@@ -672,10 +682,14 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
   generators,
   inspections,
   photoCache,
+  settings,
   defaultSupervisorName,
   canAcknowledge,
   canInspect,
   actionBusy,
+  missingHistoricalCount = 0,
+  onImportHistorical,
+  onImportTsvRecords,
   onLoadPhotos,
   onAcknowledge,
   onStartNewInspection,
@@ -691,8 +705,18 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
     loading: boolean;
   } | null>(null);
 
+  // Google Sheets / TSV Import Modal State
+  const [showTsvModal, setShowTsvModal] = useState(false);
+  const [tsvInput, setTsvInput] = useState('');
+  const [updateGeneratorsLatest, setUpdateGeneratorsLatest] = useState(false);
+
+  const parsedTsv = useMemo(
+    () => (tsvInput.trim() ? parseGoogleSheetTsv(tsvInput, generators, settings) : null),
+    [tsvInput, generators, settings]
+  );
+
   // Weekly Matrix State
-  const [matrixWeekSpan, setMatrixWeekSpan] = useState<4 | 8 | 12>(8);
+  const [matrixWeekSpan, setMatrixWeekSpan] = useState<4 | 8 | 12 | 20>(8);
   const [weekOffset, setWeekOffset] = useState<number>(0);
   const [selectedCell, setSelectedCell] = useState<{
     generatorId: string;
@@ -949,8 +973,36 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
         </div>
       </div>
 
+      {/* One-Click Historical Batch Import Banner */}
+      {canInspect && missingHistoricalCount > 0 && onImportHistorical && (
+        <section className="bg-accent-soft border border-accent/30 rounded-xl px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <Database className="w-5 h-5 text-accent shrink-0 mt-0.5" />
+            <div>
+              <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                พบข้อมูลตรวจเช็กย้อนหลัง {missingHistoricalCount} รายการ (11 ส.ค. – 10 ธ.ค. 2569)
+              </p>
+              <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
+                ข้อมูลจากแบบฟอร์ม Google Forms เดิมของโรงพยาบาลสุรินทร์ พร้อมนำเข้าสู่ฐานข้อมูล Firebase โดยไม่ซ้ำซ้อน
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={actionBusy}
+            onClick={() => void onImportHistorical()}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold rounded-lg btn-accent disabled:opacity-50 whitespace-nowrap shrink-0"
+          >
+            <Upload className="w-3.5 h-3.5" />
+            {actionBusy
+              ? 'กำลังนำเข้าข้อมูล...'
+              : `นำเข้าข้อมูลย้อนหลัง ${missingHistoricalCount} รายการลงฐานข้อมูล`}
+          </button>
+        </section>
+      )}
+
       {/* View Mode Switcher & Supervisor Name Bar */}
-      <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+      <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
           {(
             [
@@ -996,20 +1048,33 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
           })}
         </div>
 
-        {canAcknowledge && (
-          <div className="flex items-center gap-2">
-            <label className="text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">
-              ผู้รับทราบผล:
-            </label>
-            <input
-              type="text"
-              value={supervisorInput}
-              onChange={(e) => setSupervisorInput(e.target.value)}
-              placeholder="ระบุชื่อหัวหน้างาน"
-              className="px-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-lg w-56 focus:outline-none focus:bg-white dark:focus:bg-slate-900 focus:border-accent"
-            />
-          </div>
-        )}
+        <div className="flex flex-wrap items-center gap-3">
+          {canInspect && onImportTsvRecords && (
+            <button
+              type="button"
+              onClick={() => setShowTsvModal(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700 whitespace-nowrap"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5 text-accent" />
+              นำเข้าจาก Sheets / TSV
+            </button>
+          )}
+
+          {canAcknowledge && (
+            <div className="flex items-center gap-2">
+              <label className="text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                ผู้รับทราบผล:
+              </label>
+              <input
+                type="text"
+                value={supervisorInput}
+                onChange={(e) => setSupervisorInput(e.target.value)}
+                placeholder="ระบุชื่อหัวหน้างาน"
+                className="px-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-lg w-48 sm:w-52 focus:outline-none focus:bg-white dark:focus:bg-slate-900 focus:border-accent"
+              />
+            </div>
+          )}
+        </div>
       </section>
 
       {/* TAB 1: WEEKLY MATRIX (10 GENERATORS × WEEKS) */}
@@ -1019,7 +1084,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
           <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2">
               <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
-                {([4, 8, 12] as const).map((span) => (
+                {([4, 8, 12, 20] as const).map((span) => (
                   <button
                     key={span}
                     type="button"
@@ -1035,7 +1100,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                 ))}
               </div>
 
-              <div className="flex items-center gap-1">
+              <div className="flex flex-wrap items-center gap-1">
                 <button
                   type="button"
                   onClick={() => setWeekOffset((prev) => prev + matrixWeekSpan)}
@@ -1062,6 +1127,18 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                   ถัดไป
                   <ChevronRight className="w-3.5 h-3.5" />
                 </button>
+                {!(matrixWeekSpan === 20 && weekOffset === 0) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMatrixWeekSpan(20);
+                      setWeekOffset(0);
+                    }}
+                    className="px-2.5 py-1.5 text-xs font-medium text-accent bg-accent-soft border border-slate-200 dark:border-slate-700 rounded-lg hover:opacity-90 whitespace-nowrap"
+                  >
+                    ดู 20 สัปดาห์ (ส.ค.–ธ.ค.)
+                  </button>
+                )}
               </div>
             </div>
 
@@ -1780,6 +1857,163 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
           initialIndex={lightboxState.initialIndex}
           onClose={() => setLightboxState(null)}
         />
+      )}
+
+      {/* Google Sheets / TSV Batch Import Modal */}
+      {showTsvModal && onImportTsvRecords && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl w-full max-w-3xl max-h-[90vh] flex flex-col shadow-xl">
+            <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                  นำเข้าประวัติจาก Google Sheets / TSV
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  คัดลอกแถวข้อมูลจาก Google Sheets (คั่นด้วย Tab ตามโครงสร้างฟอร์มเดิมของ รพ.สุรินทร์) แล้ววางด้านล่าง
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowTsvModal(false)}
+                className="p-1.5 text-slate-500 hover:text-slate-900 dark:hover:text-slate-100 rounded-lg"
+                aria-label="ปิดหน้าต่าง"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 overflow-y-auto flex-1">
+              <div className="space-y-1.5">
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                  วางข้อมูลจาก Google Sheets (รองรับหัวตารางและข้อความหลายบรรทัดในเครื่องหมายคำพูด)
+                </label>
+                <textarea
+                  rows={7}
+                  value={tsvInput}
+                  onChange={(e) => setTsvInput(e.target.value)}
+                  placeholder="ประทับเวลา	ชื่อ-นามสกุลผู้ตรวจสอบ	วันที่และเวลาที่ตรวจเช็ก	เครื่องกำเนิดไฟฟ้า...	ระดับน้ำมันคงเหลือ (ลิตร)..."
+                  className="w-full px-3 py-2.5 text-xs font-mono-num bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-lg focus:outline-none focus:bg-white dark:focus:bg-slate-900 focus:border-accent"
+                />
+              </div>
+
+              {parsedTsv && (
+                <div className="bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl p-4 space-y-3 text-xs">
+                  <div className="flex flex-wrap items-center gap-4">
+                    <span>
+                      อ่านข้อมูลได้:{' '}
+                      <strong className="font-mono-num text-emerald-700 dark:text-emerald-400">
+                        {parsedTsv.records.length} รายการ
+                      </strong>
+                    </span>
+                    {parsedTsv.skippedRows > 0 && (
+                      <span>
+                        ข้ามแถวว่าง/ไม่สมบูรณ์:{' '}
+                        <strong className="font-mono-num text-slate-700 dark:text-slate-200">
+                          {parsedTsv.skippedRows} แถว
+                        </strong>
+                      </span>
+                    )}
+                    <span>
+                      พบผิดปกติ / Alarm / เกินความจุถัง:{' '}
+                      <strong className="font-mono-num text-red-700 dark:text-red-400">
+                        {parsedTsv.records.filter((r) => r.overallResult === 'abnormal').length} รายการ
+                      </strong>
+                    </span>
+                  </div>
+
+                  {parsedTsv.warnings.length > 0 && (
+                    <div className="text-amber-700 dark:text-amber-400 space-y-0.5">
+                      {parsedTsv.warnings.slice(0, 5).map((w, i) => (
+                        <div key={i}>• {w}</div>
+                      ))}
+                    </div>
+                  )}
+
+                  {parsedTsv.records.length > 0 && (
+                    <div className="border border-slate-200 dark:border-slate-700 rounded-lg overflow-hidden bg-white dark:bg-slate-900">
+                      <div className="px-3 py-2 bg-slate-100/70 dark:bg-slate-800 font-semibold text-slate-700 dark:text-slate-200">
+                        ตัวอย่างรายการที่จะนำเข้า ({Math.min(8, parsedTsv.records.length)} จาก{' '}
+                        {parsedTsv.records.length} รายการ)
+                      </div>
+                      <div className="divide-y divide-slate-200 dark:divide-slate-800">
+                        {parsedTsv.records.slice(0, 8).map((rec) => (
+                          <div
+                            key={rec.id}
+                            className="px-3 py-2 flex flex-wrap items-center justify-between gap-2"
+                          >
+                            <div className="space-x-2">
+                              <span className="font-mono-num font-semibold text-slate-900 dark:text-slate-100">
+                                {rec.inspectionDate} {rec.inspectionTime}
+                              </span>
+                              <span className="font-semibold text-slate-800 dark:text-slate-200">
+                                {rec.generatorName}
+                              </span>
+                              <span className="text-slate-500 dark:text-slate-400">
+                                ({rec.inspectorName})
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-2 font-mono-num">
+                              <span>
+                                {rec.remainingFuelLiters.toLocaleString()}/
+                                {rec.tankCapacityLiters.toLocaleString()} ล. ({rec.fuelPercent.toFixed(1)}%)
+                              </span>
+                              {rec.overallResult === 'abnormal' ? (
+                                <span className="text-red-700 dark:text-red-400 font-semibold">
+                                  ผิดปกติ
+                                </span>
+                              ) : (
+                                <span className="text-emerald-700 dark:text-emerald-400 font-semibold">
+                                  ปกติ
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <label className="inline-flex items-center gap-2 text-slate-700 dark:text-slate-300 cursor-pointer pt-1">
+                    <input
+                      type="checkbox"
+                      checked={updateGeneratorsLatest}
+                      onChange={(e) => setUpdateGeneratorsLatest(e.target.checked)}
+                    />
+                    <span>อัปเดตระดับน้ำมันล่าสุดของเครื่องจากแถวล่าสุดด้วย</span>
+                  </label>
+                </div>
+              )}
+            </div>
+
+            <div className="px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowTsvModal(false)}
+                className="px-4 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-700"
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="button"
+                disabled={actionBusy || !parsedTsv || parsedTsv.records.length === 0}
+                onClick={async () => {
+                  if (!parsedTsv || parsedTsv.records.length === 0) return;
+                  const ok = await onImportTsvRecords(parsedTsv.records, updateGeneratorsLatest);
+                  if (ok) {
+                    setTsvInput('');
+                    setShowTsvModal(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg btn-accent disabled:opacity-50"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                {actionBusy
+                  ? 'กำลังนำเข้าข้อมูล...'
+                  : `นำเข้า ${parsedTsv?.records.length || 0} รายการลงระบบ`}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

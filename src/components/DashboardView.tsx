@@ -26,8 +26,10 @@ interface DashboardViewProps {
   settings: HospitalSettings;
   permissions: RolePermissions;
   needsCloudSeed: boolean;
+  missingHistoricalCount?: number;
   actionBusy: boolean;
   onSeedCloud: () => void;
+  onImportHistorical?: () => void;
   onStartInspection: (generatorId: string) => void;
   onEditGenerator: (generatorId: string) => void;
   onOpenRefill: (generatorId: string) => void;
@@ -43,8 +45,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   settings,
   permissions,
   needsCloudSeed,
+  missingHistoricalCount = 0,
   actionBusy,
   onSeedCloud,
+  onImportHistorical,
   onStartInspection,
   onEditGenerator,
   onOpenRefill,
@@ -217,6 +221,31 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               {actionBusy ? 'กำลังนำเข้าข้อมูล...' : 'นำเข้าทะเบียนตั้งต้น 10 เครื่อง'}
             </button>
           )}
+        </div>
+      )}
+
+      {/* Historical Inspections Cloud Import Shortcut */}
+      {!needsCloudSeed && missingHistoricalCount > 0 && permissions.canInspect && onImportHistorical && (
+        <div className="bg-accent-soft border border-accent/30 rounded-xl px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <Database className="w-5 h-5 text-accent shrink-0 mt-0.5" />
+            <div>
+              <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                พบประวัติตรวจเช็กย้อนหลัง {missingHistoricalCount} รายการ (ส.ค.–ธ.ค. 2569)
+              </p>
+              <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
+                บันทึกการตรวจย้อนหลังจาก Google Forms ของเจ้าหน้าที่ทั้ง 3 ท่าน พร้อมนำเข้าสู่ฐานข้อมูล Firebase ในคลิกเดียว
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={actionBusy}
+            onClick={onImportHistorical}
+            className="px-4 py-2 text-sm font-medium rounded-lg btn-accent disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+          >
+            {actionBusy ? 'กำลังนำเข้าข้อมูล...' : 'นำเข้าลงฐานข้อมูล'}
+          </button>
         </div>
       )}
 

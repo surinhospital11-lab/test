@@ -37,9 +37,9 @@ import {
   DEFAULT_HOSPITAL_SETTINGS,
   formatThaiDateTimeNow,
   HOSPITAL_ID,
-  INITIAL_SAMPLE_INSPECTIONS,
   INITIAL_SURIN_GENERATORS,
 } from '../data/surinGenerators';
+import { HISTORICAL_INSPECTIONS } from '../data/historicalInspections';
 import {
   emailToInviteId,
   getRolePermissions,
@@ -134,7 +134,7 @@ export function useFuelSystem() {
   const [roleInvites, setRoleInvites] = useState<RoleInvite[]>([]);
 
   const [localGenerators, setLocalGenerators] = useState<Generator[]>(INITIAL_SURIN_GENERATORS);
-  const [localInspections, setLocalInspections] = useState<InspectionRecord[]>(INITIAL_SAMPLE_INSPECTIONS);
+  const [localInspections, setLocalInspections] = useState<InspectionRecord[]>(HISTORICAL_INSPECTIONS);
   const [localRefills, setLocalRefills] = useState<RefillLog[]>([]);
   const [localSettings, setLocalSettings] = useState<HospitalSettings>(DEFAULT_HOSPITAL_SETTINGS);
 
@@ -324,7 +324,7 @@ export function useFuelSystem() {
       collection(db, inspPath),
       where('hospitalId', '==', HOSPITAL_ID),
       orderBy('createdAt', 'desc'),
-      limit(250)
+      limit(500)
     );
     const unsubInsp = onSnapshot(
       inspQuery,
@@ -337,7 +337,7 @@ export function useFuelSystem() {
           const fallbackQuery = query(
             collection(db, inspPath),
             where('hospitalId', '==', HOSPITAL_ID),
-            limit(250)
+            limit(500)
           );
           onSnapshot(
             fallbackQuery,
@@ -683,6 +683,125 @@ export function useFuelSystem() {
       setActionBusy(false);
     }
   }, [user, staffReady, permissions.canSeedDatabase, showToast]);
+
+  const missingHistoricalCount = useMemo(() => {
+    if (!isCloudConnected || cloudGenerators.length === 0) return 0;
+    const existingIds = new Set(cloudInspections.map((r) => r.id));
+    return HISTORICAL_INSPECTIONS.filter((r) => !existingIds.has(r.id)).length;
+  }, [isCloudConnected, cloudGenerators.length, cloudInspections]);
+
+  const importInspectionsBatch = useCallback(
+    async (records: InspectionRecord[], updateGeneratorsLatest = false) => {
+      if (!permissions.canInspect) {
+        showToast('error', 'บัญชีของคุณไม่มีสิทธิ์นำเข้าข้อมูลตรวจเช็ก');
+        return false;
+      }
+      if (records.length === 0) {
+        showToast('info', 'ไม่มีรายการใหม่ที่ต้องนำเข้า');
+        return false;
+      }
+
+      if (isCloudConnected && cloudGenerators.length > 0 && user) {
+        const existingIds = new Set(cloudInspections.map((r) => r.id));
+        const toCreate = records.filter((r) => !existingIds.has(r.id));
+        if (toCreate.length === 0) {
+          showToast('info', 'ข้อมูลชุดนี้มีอยู่ในฐานข้อมูลครบถ้วนแล้ว');
+          return true;
+        }
+
+        setActionBusy(true);
+        try {
+          const CHUNK_SIZE = 150;
+          for (let i = 0; i < toCreate.length; i += CHUNK_SIZE) {
+            const chunk = toCreate.slice(i, i + CHUNK_SIZE);
+            const batch = writeBatch(db);
+            for (const rec of chunk) {
+              batch.set(doc(db, 'inspections', rec.id), {
+                ...rec,
+                inspectorUid: user.uid,
+                acknowledgedStatus: 'pending',
+                acknowledgedBy: '',
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              });
+            }
+            await batch.commit();
+          }
+
+          if (updateGeneratorsLatest) {
+            const latestByGen = new Map<string, InspectionRecord>();
+            for (const rec of toCreate) {
+              const prev = latestByGen.get(rec.generatorId);
+              if (
+                !prev ||
+                `${rec.inspectionDate} ${rec.inspectionTime}` >
+                  `${prev.inspectionDate} ${prev.inspectionTime}`
+              ) {
+                latestByGen.set(rec.generatorId, rec);
+              }
+            }
+            if (latestByGen.size > 0) {
+              const genBatch = writeBatch(db);
+              for (const [genId, rec] of latestByGen.entries()) {
+                const checkedDisplay = `${Number(rec.inspectionDate.slice(8, 10))}/${Number(
+                  rec.inspectionDate.slice(5, 7)
+                )}/${rec.inspectionDate.slice(0, 4)}, ${rec.inspectionTime}:00`;
+                genBatch.update(doc(db, 'generators', genId), {
+                  currentFuelLiters: rec.remainingFuelLiters,
+                  fuelPercent: rec.fuelPercent,
+                  fuelStatus: rec.fuelStatus,
+                  machineStatus: rec.machineStatus,
+                  lastCheckedAt: sanitizeText(checkedDisplay, FIELD_LIMITS.lastCheckedAt),
+                  lastInspectorName: sanitizeText(rec.inspectorName, FIELD_LIMITS.inspectorName),
+                  notes: sanitizeText(
+                    rec.issueDetails || 'อัปเดตจากการนำเข้าข้อมูล Google Sheets',
+                    FIELD_LIMITS.notes
+                  ),
+                  updatedByUid: user.uid,
+                  updatedAt: serverTimestamp(),
+                });
+              }
+              await genBatch.commit();
+            }
+          }
+
+          showToast(
+            'success',
+            `นำเข้าประวัติตรวจเช็ก ${toCreate.length} รายการลงฐานข้อมูล Firebase เรียบร้อยแล้ว`
+          );
+          return true;
+        } catch (error) {
+          handleFirestoreError(error, OperationType.WRITE, 'inspections');
+          return false;
+        } finally {
+          setActionBusy(false);
+        }
+      }
+
+      // Local preview merge
+      setLocalInspections((prev) => {
+        const existingIds = new Set(prev.map((r) => r.id));
+        const additions = records.filter((r) => !existingIds.has(r.id));
+        return [...additions, ...prev];
+      });
+      showToast('info', `นำเข้าประวัติ ${records.length} รายการในโหมดตัวอย่างแล้ว`);
+      return true;
+    },
+    [
+      permissions.canInspect,
+      isCloudConnected,
+      cloudGenerators.length,
+      user,
+      cloudInspections,
+      showToast,
+    ]
+  );
+
+  const importHistoricalInspections = useCallback(async () => {
+    const existingIds = new Set(cloudInspections.map((r) => r.id));
+    const missing = HISTORICAL_INSPECTIONS.filter((r) => !existingIds.has(r.id));
+    return importInspectionsBatch(missing, false);
+  }, [cloudInspections, importInspectionsBatch]);
 
   const submitInspection = useCallback(
     async (payload: NewInspectionPayload) => {
@@ -1301,6 +1420,7 @@ export function useFuelSystem() {
     isSuspended,
     isCloudConnected,
     needsCloudSeed,
+    missingHistoricalCount,
     loadingCloud,
     actionBusy,
     signInBusy,
@@ -1320,6 +1440,8 @@ export function useFuelSystem() {
     handleResetPassword,
     handleSignOut,
     seedInitialGenerators,
+    importHistoricalInspections,
+    importInspectionsBatch,
     submitInspection,
     loadInspectionPhotos,
     recordRefill,
