@@ -5,6 +5,7 @@ import {
   ClipboardCheck,
   CloudUpload,
   Download,
+  Eye,
   Flame,
   History,
   LayoutDashboard,
@@ -14,6 +15,7 @@ import {
   Search,
   Server,
   Trash2,
+  UserCheck,
   X,
 } from 'lucide-react';
 import {
@@ -185,10 +187,13 @@ export const ExtinguisherModuleView: React.FC<ExtinguisherModuleViewProps> = ({
   const [deletingExt, setDeletingExt] = useState<Extinguisher | null>(null);
   const [deleteHistoryToo, setDeleteHistoryToo] = useState(false);
 
-  // History filters & delete confirmation
+  // History filters & delete/detail modal state
   const [histFilterExtId, setHistFilterExtId] = useState<string>('all');
   const [histFilterResult, setHistFilterResult] = useState<'all' | 'normal' | 'abnormal'>('all');
+  const [histFilterInspector, setHistFilterInspector] = useState<string>('all');
   const [deletingInspId, setDeletingInspId] = useState<string | null>(null);
+  const [viewingInspRecord, setViewingInspRecord] =
+    useState<ExtinguisherInspectionRecord | null>(null);
 
   const visibleTabs = useMemo(
     () =>
@@ -364,6 +369,15 @@ export const ExtinguisherModuleView: React.FC<ExtinguisherModuleViewProps> = ({
     normalizedZones,
   ]);
 
+  const historyInspectorOptions = useMemo(() => {
+    const names = new Set<string>();
+    for (const rec of inspections) {
+      const n = (rec.inspectorName || '').trim();
+      if (n) names.add(n);
+    }
+    return Array.from(names).sort(compareNaturalText);
+  }, [inspections]);
+
   const filteredInspections = useMemo(() => {
     return inspections.filter((rec) => {
       if (histFilterExtId !== 'all' && rec.extinguisherId !== histFilterExtId) {
@@ -372,9 +386,15 @@ export const ExtinguisherModuleView: React.FC<ExtinguisherModuleViewProps> = ({
       if (histFilterResult !== 'all' && rec.overallResult !== histFilterResult) {
         return false;
       }
+      if (
+        histFilterInspector !== 'all' &&
+        (rec.inspectorName || '').trim() !== histFilterInspector
+      ) {
+        return false;
+      }
       return true;
     });
-  }, [inspections, histFilterExtId, histFilterResult]);
+  }, [inspections, histFilterExtId, histFilterResult, histFilterInspector]);
 
   const effectiveSelectedExtId =
     inspectableExtinguishers.some((e) => e.id === selectedExtId)
@@ -1658,6 +1678,19 @@ export const ExtinguisherModuleView: React.FC<ExtinguisherModuleViewProps> = ({
               </select>
 
               <select
+                value={histFilterInspector}
+                onChange={(e) => setHistFilterInspector(e.target.value)}
+                className="px-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-lg"
+              >
+                <option value="all">ผู้ลงตรวจทั้งหมด ({historyInspectorOptions.length} คน)</option>
+                {historyInspectorOptions.map((name) => (
+                  <option key={name} value={name}>
+                    ผู้ตรวจ: {name}
+                  </option>
+                ))}
+              </select>
+
+              <select
                 value={histFilterResult}
                 onChange={(e) =>
                   setHistFilterResult(e.target.value as 'all' | 'normal' | 'abnormal')
@@ -1668,6 +1701,23 @@ export const ExtinguisherModuleView: React.FC<ExtinguisherModuleViewProps> = ({
                 <option value="normal">ผ่านเกณฑ์ปกติ</option>
                 <option value="abnormal">พบข้อบกพร่อง</option>
               </select>
+
+              {(histFilterExtId !== 'all' ||
+                histFilterInspector !== 'all' ||
+                histFilterResult !== 'all') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setHistFilterExtId('all');
+                    setHistFilterInspector('all');
+                    setHistFilterResult('all');
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100 bg-slate-100 dark:bg-slate-800 rounded-lg"
+                >
+                  <X className="w-3 h-3" />
+                  ล้างตัวกรอง
+                </button>
+              )}
             </div>
 
             {filteredInspections.length === 0 ? (
@@ -1678,25 +1728,33 @@ export const ExtinguisherModuleView: React.FC<ExtinguisherModuleViewProps> = ({
               <div className="divide-y divide-slate-200 dark:divide-slate-800">
                 {filteredInspections.map((rec) => {
                   const statusMeta = EXTINGUISHER_STATUS_META[rec.extinguisherStatus];
-                  const failedPoints = [
-                    rec.pressureGaugeCheck === 'abnormal' && 'เกจแรงดัน',
-                    rec.safetyPinSealCheck === 'abnormal' && 'สลักนิรภัย/ซีล',
-                    rec.hoseNozzleCheck === 'abnormal' && 'สาย/หัวฉีด',
-                    rec.cylinderBodyCheck === 'abnormal' && 'สภาพตัวถัง',
-                    rec.mountAndSignCheck === 'abnormal' && 'จุดติดตั้ง/ป้าย',
-                    rec.accessibilityCheck === 'abnormal' && 'ทางเข้าถึง',
-                  ].filter(Boolean) as string[];
+                  const checkItems: {
+                    label: string;
+                    value: ExtinguisherCheckResult;
+                  }[] = [
+                    { label: 'เกจแรงดัน', value: rec.pressureGaugeCheck },
+                    { label: 'สลัก/ซีล', value: rec.safetyPinSealCheck },
+                    { label: 'สาย/หัวฉีด', value: rec.hoseNozzleCheck },
+                    { label: 'ตัวถัง', value: rec.cylinderBodyCheck },
+                    { label: 'จุดติดตั้ง/ป้าย', value: rec.mountAndSignCheck },
+                    { label: 'ทางเข้าถึง', value: rec.accessibilityCheck },
+                  ];
 
                   return (
                     <div
                       key={rec.id}
-                      className="p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4 hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
+                      className="p-4 flex flex-col lg:flex-row lg:items-start justify-between gap-4 hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
                     >
-                      <div className="space-y-1.5 min-w-0">
+                      <div className="space-y-2 min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2 text-sm">
-                          <span className="font-mono-num font-semibold text-slate-900 dark:text-slate-100">
+                          <button
+                            type="button"
+                            onClick={() => setHistFilterExtId(rec.extinguisherId)}
+                            className="font-mono-num font-semibold text-accent hover:underline"
+                            title="คลิกเพื่อกรองประวัติเฉพาะถังนี้"
+                          >
                             {rec.extinguisherCode}
-                          </span>
+                          </button>
                           <span className="text-slate-400">·</span>
                           <span className="font-medium text-slate-800 dark:text-slate-200">
                             {rec.building}
@@ -1715,9 +1773,19 @@ export const ExtinguisherModuleView: React.FC<ExtinguisherModuleViewProps> = ({
                           <span className="font-mono-num">
                             {rec.inspectionDate} {rec.inspectionTime}
                           </span>
-                          <span>ผู้ตรวจ: {rec.inspectorName}</span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setHistFilterInspector((rec.inspectorName || '').trim())
+                            }
+                            className="inline-flex items-center gap-1 text-slate-700 dark:text-slate-200 font-medium hover:text-accent hover:underline"
+                            title="คลิกเพื่อดูประวัติที่ผู้ตรวจคนนี้ลงไว้ทั้งหมด"
+                          >
+                            <UserCheck className="w-3.5 h-3.5 text-slate-400" />
+                            <span>ผู้ลงตรวจ: {rec.inspectorName}</span>
+                          </button>
                           <span>
-                            ผลตรวจ:{' '}
+                            ผลรวม:{' '}
                             <strong
                               className={
                                 rec.overallResult === 'normal'
@@ -1725,14 +1793,34 @@ export const ExtinguisherModuleView: React.FC<ExtinguisherModuleViewProps> = ({
                                   : 'text-rose-700 dark:text-rose-400'
                               }
                             >
-                              {rec.overallResult === 'normal' ? 'ผ่านเกณฑ์ 6 จุด' : 'พบข้อบกพร่อง'}
+                              {rec.overallResult === 'normal' ? 'ผ่านเกณฑ์ปกติ' : 'พบข้อบกพร่อง'}
                             </strong>
                           </span>
-                          {failedPoints.length > 0 && (
-                            <span className="text-rose-700 dark:text-rose-400">
-                              จุดที่พบปัญหา: {failedPoints.join(', ')}
-                            </span>
-                          )}
+                        </div>
+
+                        {/* Linked All 6 Check Item Results */}
+                        <div className="flex flex-wrap gap-1.5 pt-0.5">
+                          {checkItems.map((item) => {
+                            const badgeClass =
+                              item.value === 'normal'
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/30 dark:text-emerald-400 dark:border-emerald-900'
+                                : 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/30 dark:text-rose-400 dark:border-rose-900 font-semibold';
+                            const valueText =
+                              item.value === 'normal' ? 'ปกติ' : 'ผิดปกติ';
+
+                            return (
+                              <button
+                                key={item.label}
+                                type="button"
+                                onClick={() => setViewingInspRecord(rec)}
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 text-[11px] rounded border transition-opacity hover:opacity-85 ${badgeClass}`}
+                                title="คลิกเพื่อดูรายละเอียดผลการตรวจครบทุกข้อ"
+                              >
+                                <span>{item.label}:</span>
+                                <span>{valueText}</span>
+                              </button>
+                            );
+                          })}
                         </div>
 
                         {(rec.issueDetails || rec.correctiveAction) && (
@@ -1747,7 +1835,16 @@ export const ExtinguisherModuleView: React.FC<ExtinguisherModuleViewProps> = ({
                         )}
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-3 shrink-0">
+                      <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setViewingInspRecord(rec)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-700 whitespace-nowrap"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          ดูผลครบทุกข้อ
+                        </button>
+
                         {rec.acknowledgedStatus === 'acknowledged' ? (
                           <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700 dark:text-emerald-400">
                             <CheckCircle2 className="w-3.5 h-3.5" />
@@ -2123,6 +2220,238 @@ export const ExtinguisherModuleView: React.FC<ExtinguisherModuleViewProps> = ({
           </div>
         </div>
       )}
+
+      {/* Full Inspection Detail Modal (Linked Inspector & All 6 Check Results) */}
+      {viewingInspRecord && (() => {
+        const rec =
+          inspections.find((r) => r.id === viewingInspRecord.id) ||
+          viewingInspRecord;
+        const statusMeta = EXTINGUISHER_STATUS_META[rec.extinguisherStatus];
+        const detailChecks: {
+          no: number;
+          label: string;
+          desc: string;
+          value: ExtinguisherCheckResult;
+        }[] = [
+          {
+            no: 1,
+            label: 'เกจวัดแรงดัน (Pressure Gauge)',
+            desc: 'เข็มวัดแรงดันชี้ในแถบสีเขียว (หรือชั่งน้ำหนักกรณีถัง CO2)',
+            value: rec.pressureGaugeCheck,
+          },
+          {
+            no: 2,
+            label: 'สลักนิรภัยและสายรัดซีล (Safety Pin & Seal)',
+            desc: 'สลักนิรภัยอยู่ครบ สายซีลพลาสติกไม่ขาดหรือหลุด',
+            value: rec.safetyPinSealCheck,
+          },
+          {
+            no: 3,
+            label: 'สายฉีดและหัวฉีด (Hose & Nozzle)',
+            desc: 'สายไม่แตกร้าว เปื่อย บวม ไม่อุดตัน และข้อต่อแน่นหนา',
+            value: rec.hoseNozzleCheck,
+          },
+          {
+            no: 4,
+            label: 'ตัวถังและฉลากวิธีใช้งาน (Cylinder Body & Label)',
+            desc: 'ตัวถังไม่บุบ ไม่เป็นสนิมรุนแรง ฉลากวิธีใช้และวันหมดอายุอ่านได้ชัด',
+            value: rec.cylinderBodyCheck,
+          },
+          {
+            no: 5,
+            label: 'ขาแขวน / ตู้เก็บ และป้ายสัญลักษณ์ (Mount & Sign)',
+            desc: 'แขวนในระดับมาตรฐาน มั่นคง มีป้ายชี้ตำแหน่งชัดเจน',
+            value: rec.mountAndSignCheck,
+          },
+          {
+            no: 6,
+            label: 'พื้นที่โดยรอบและการเข้าถึง (Accessibility)',
+            desc: 'ไม่มีสิ่งของวางกีดขวาง สามารถหยิบใช้งานฉุกเฉินได้ทันที',
+            value: rec.accessibilityCheck,
+          },
+        ];
+
+        return (
+          <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl max-w-2xl w-full max-h-[90vh] flex flex-col overflow-hidden">
+              <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-start justify-between gap-4 shrink-0">
+                <div>
+                  <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                    รายละเอียดผลการตรวจเช็ก —{' '}
+                    <span className="font-mono-num">{rec.extinguisherCode}</span>
+                  </h2>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    {rec.building} · {extractFloorLabel(rec.floor, rec.floorZone)} ·{' '}
+                    {extractDepartmentLabel(rec.department, rec.floorZone, rec.building)}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setViewingInspRecord(null)}
+                  className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded-lg"
+                  aria-label="ปิดหน้าต่าง"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="flex-1 overflow-y-auto p-6 space-y-5">
+                {/* Linked Inspector & Meta */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-lg p-3.5 text-xs">
+                  <div>
+                    <div className="text-slate-500 dark:text-slate-400">ผู้ลงบันทึก / ผู้ตรวจ</div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setHistFilterInspector((rec.inspectorName || '').trim());
+                        setViewingInspRecord(null);
+                      }}
+                      className="mt-0.5 inline-flex items-center gap-1 font-semibold text-accent hover:underline"
+                    >
+                      <UserCheck className="w-3.5 h-3.5" />
+                      {rec.inspectorName}
+                    </button>
+                  </div>
+                  <div>
+                    <div className="text-slate-500 dark:text-slate-400">วันและเวลาที่ตรวจ</div>
+                    <div className="mt-0.5 font-mono-num font-semibold text-slate-900 dark:text-slate-100">
+                      {rec.inspectionDate} {rec.inspectionTime}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-slate-500 dark:text-slate-400">ชนิดและขนาด</div>
+                    <div className="mt-0.5 font-medium text-slate-900 dark:text-slate-100">
+                      {EXTINGUISHER_TYPE_META[rec.extinguisherType].label} ({rec.capacityLabel})
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-slate-500 dark:text-slate-400">สถานะถัง / ผลตรวจรวม</div>
+                    <div className="mt-0.5 flex flex-wrap items-center gap-2">
+                      <span className={`font-semibold ${statusMeta.textColor}`}>
+                        {statusMeta.label}
+                      </span>
+                      <span className="text-slate-400">·</span>
+                      <span
+                        className={`font-semibold ${
+                          rec.overallResult === 'normal'
+                            ? 'text-emerald-700 dark:text-emerald-400'
+                            : 'text-rose-700 dark:text-rose-400'
+                        }`}
+                      >
+                        {rec.overallResult === 'normal' ? 'ผ่านเกณฑ์ปกติ' : 'พบข้อบกพร่อง'}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* All 6 Checklist Items */}
+                <div className="space-y-2">
+                  <h3 className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    ผลการตรวจเช็กครบทุกข้อ (6 รายการ)
+                  </h3>
+                  <div className="border border-slate-200 dark:border-slate-700 rounded-lg divide-y divide-slate-200 dark:divide-slate-700 overflow-hidden">
+                    {detailChecks.map((item) => {
+                      const badgeStyle =
+                        item.value === 'normal'
+                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/30 dark:text-emerald-400 dark:border-emerald-900'
+                          : 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/30 dark:text-rose-400 dark:border-rose-900';
+                      const valueLabel =
+                        item.value === 'normal' ? 'ปกติ' : 'ผิดปกติ';
+
+                      return (
+                        <div
+                          key={item.no}
+                          className="p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-white dark:bg-slate-900"
+                        >
+                          <div className="min-w-0">
+                            <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                              {item.no}. {item.label}
+                            </div>
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                              {item.desc}
+                            </div>
+                          </div>
+                          <span
+                            className={`px-2.5 py-1 text-[11px] font-semibold rounded-md border shrink-0 self-start sm:self-center ${badgeStyle}`}
+                          >
+                            {valueLabel}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Issues & Corrective Action */}
+                {(rec.issueDetails || rec.correctiveAction) && (
+                  <div className="space-y-2 text-xs bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 rounded-lg p-3.5">
+                    {rec.issueDetails && (
+                      <div>
+                        <div className="font-semibold text-slate-700 dark:text-slate-300">
+                          รายละเอียดปัญหาที่พบ
+                        </div>
+                        <p className="text-slate-600 dark:text-slate-300 mt-0.5">
+                          {rec.issueDetails}
+                        </p>
+                      </div>
+                    )}
+                    {rec.correctiveAction && (
+                      <div>
+                        <div className="font-semibold text-slate-700 dark:text-slate-300">
+                          การแก้ไขเบื้องต้น / แผนดำเนินการ
+                        </div>
+                        <p className="text-slate-600 dark:text-slate-300 mt-0.5">
+                          {rec.correctiveAction}
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Linked Acknowledgement Status */}
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-200 dark:border-slate-800">
+                  <div className="text-xs">
+                    <span className="text-slate-500 dark:text-slate-400">การรับทราบผล: </span>
+                    {rec.acknowledgedStatus === 'acknowledged' ? (
+                      <span className="inline-flex items-center gap-1 font-semibold text-emerald-700 dark:text-emerald-400">
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        รับทราบแล้วโดย {rec.acknowledgedBy}
+                      </span>
+                    ) : (
+                      <span className="font-semibold text-amber-700 dark:text-amber-400">
+                        รอหัวหน้างานรับทราบ
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    {rec.acknowledgedStatus !== 'acknowledged' &&
+                      permissions.canAcknowledge && (
+                        <button
+                          type="button"
+                          disabled={actionBusy}
+                          onClick={async () => {
+                            await onAcknowledgeInspection(rec.id, defaultStaffName);
+                          }}
+                          className="px-3.5 py-2 text-xs font-medium rounded-lg btn-accent disabled:opacity-50"
+                        >
+                          ลงชื่อรับทราบผล
+                        </button>
+                      )}
+                    <button
+                      type="button"
+                      onClick={() => setViewingInspRecord(null)}
+                      className="px-4 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-700"
+                    >
+                      ปิด
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Delete Inspection Confirmation Modal */}
       {deletingInspId && (

@@ -120,6 +120,7 @@ interface InspectionRecordRowProps {
   actionBusy: boolean;
   supervisorInput: string;
   onAcknowledge: (inspectionId: string, supervisorName: string) => Promise<boolean>;
+  onRequestAcknowledge?: (record: InspectionRecord) => void;
   onRequestDelete?: (record: InspectionRecord) => void;
   compactHeader?: boolean;
 }
@@ -136,6 +137,7 @@ const InspectionRecordRow: React.FC<InspectionRecordRowProps> = ({
   actionBusy,
   supervisorInput,
   onAcknowledge,
+  onRequestAcknowledge,
   onRequestDelete,
   compactHeader = false,
 }) => {
@@ -264,7 +266,11 @@ const InspectionRecordRow: React.FC<InspectionRecordRowProps> = ({
             <button
               type="button"
               disabled={actionBusy}
-              onClick={() => onAcknowledge(rec.id, supervisorInput)}
+              onClick={() =>
+                onRequestAcknowledge
+                  ? onRequestAcknowledge(rec)
+                  : void onAcknowledge(rec.id, supervisorInput)
+              }
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-emerald-800 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 rounded-lg hover:bg-emerald-100 dark:hover:bg-emerald-900/60 disabled:opacity-50 whitespace-nowrap"
             >
               <FileCheck2 className="w-3.5 h-3.5" />
@@ -742,6 +748,43 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
     | { type: 'replace_historical' }
     | null
   >(null);
+
+  // Acknowledgement Signing Modal State
+  const [ackTarget, setAckTarget] = useState<InspectionRecord | null>(null);
+  const [ackSignerName, setAckSignerName] = useState<string>(defaultSupervisorName);
+  const [ackError, setAckError] = useState<string | null>(null);
+  const [ackSubmitting, setAckSubmitting] = useState<boolean>(false);
+
+  const handleOpenAckModal = (record: InspectionRecord) => {
+    setAckTarget(record);
+    setAckSignerName(supervisorInput.trim() || defaultSupervisorName);
+    setAckError(null);
+  };
+
+  const handleConfirmAcknowledge = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (!ackTarget || ackSubmitting) return;
+    const trimmed = ackSignerName.trim();
+    if (!trimmed) {
+      setAckError('กรุณาระบุชื่อผู้ลงชื่อรับทราบผล');
+      return;
+    }
+    setAckError(null);
+    setAckSubmitting(true);
+    try {
+      const ok = await onAcknowledge(ackTarget.id, trimmed);
+      if (ok) {
+        setSupervisorInput(trimmed);
+        setAckTarget(null);
+      } else {
+        setAckError('ไม่สามารถบันทึกการลงชื่อรับทราบผลได้ กรุณาตรวจสอบสิทธิ์หรือลองใหม่อีกครั้ง');
+      }
+    } catch {
+      setAckError('เกิดข้อผิดพลาดในการเชื่อมต่อฐานข้อมูล กรุณาลองใหม่อีกครั้ง');
+    } finally {
+      setAckSubmitting(false);
+    }
+  };
 
   // Lightbox Modal State
   const [lightboxState, setLightboxState] = useState<{
@@ -1478,6 +1521,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                       actionBusy={actionBusy}
                       supervisorInput={supervisorInput}
                       onAcknowledge={onAcknowledge}
+                      onRequestAcknowledge={handleOpenAckModal}
                       onRequestDelete={(targetRec) =>
                         setConfirmAction({ type: 'delete_one', record: targetRec })
                       }
@@ -1690,6 +1734,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                             actionBusy={actionBusy}
                             supervisorInput={supervisorInput}
                             onAcknowledge={onAcknowledge}
+                            onRequestAcknowledge={handleOpenAckModal}
                             onRequestDelete={(targetRec) =>
                               setConfirmAction({ type: 'delete_one', record: targetRec })
                             }
@@ -1924,6 +1969,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                     actionBusy={actionBusy}
                     supervisorInput={supervisorInput}
                     onAcknowledge={onAcknowledge}
+                    onRequestAcknowledge={handleOpenAckModal}
                     onRequestDelete={(targetRec) =>
                       setConfirmAction({ type: 'delete_one', record: targetRec })
                     }
@@ -2234,6 +2280,140 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
               </button>
             </div>
           </div>
+        </div>
+      )}
+      {/* Acknowledgement Signing Modal (Step 2) */}
+      {ackTarget && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-[1px] flex items-center justify-center p-4"
+          onClick={() => {
+            if (!ackSubmitting) setAckTarget(null);
+          }}
+        >
+          <form
+            onSubmit={handleConfirmAcknowledge}
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl w-full max-w-md shadow-xl overflow-hidden"
+          >
+            <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2 text-slate-900 dark:text-slate-100 font-semibold text-sm">
+                <FileCheck2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                <span>ลงชื่อรับทราบผลการตรวจเช็ก</span>
+              </div>
+              <button
+                type="button"
+                disabled={ackSubmitting}
+                onClick={() => setAckTarget(null)}
+                className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded-lg disabled:opacity-50"
+                aria-label="ปิดหน้าต่างลงชื่อรับทราบผล"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 text-xs">
+              <div className="bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 rounded-lg p-3.5 space-y-1.5 text-slate-700 dark:text-slate-200">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-slate-900 dark:text-slate-100">
+                    {ackTarget.generatorName} — {ackTarget.building}
+                  </span>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${
+                      ackTarget.overallResult === 'normal'
+                        ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                        : 'bg-red-100 text-red-800 dark:bg-red-950/60 dark:text-red-300'
+                    }`}
+                  >
+                    {ackTarget.overallResult === 'normal' ? 'ปกติ' : 'พบความผิดปกติ'}
+                  </span>
+                </div>
+                <div className="font-mono-num text-slate-600 dark:text-slate-300">
+                  วันที่ {formatThaiShortDate(ackTarget.inspectionDate)} ({ackTarget.inspectionDate}){' '}
+                  เวลา {ackTarget.inspectionTime} น.
+                </div>
+                <div>
+                  ผู้ตรวจ: <span className="font-medium">{ackTarget.inspectorName}</span>
+                </div>
+                <div className="font-mono-num">
+                  น้ำมันคงเหลือ:{' '}
+                  <span className="font-semibold">
+                    {ackTarget.remainingFuelLiters.toLocaleString()} /{' '}
+                    {ackTarget.tankCapacityLiters.toLocaleString()} ลิตร (
+                    {ackTarget.fuelPercent.toFixed(2)}%)
+                  </span>
+                  {ackTarget.batteryVoltageV != null ? ` · แบต ${ackTarget.batteryVoltageV}V` : ''}
+                </div>
+                {ackTarget.issueDetails && (
+                  <div className="pt-1 text-amber-700 dark:text-amber-300">
+                    หมายเหตุ/ปัญหา: {ackTarget.issueDetails}
+                  </div>
+                )}
+              </div>
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="ack-signer-name"
+                  className="block font-medium text-slate-700 dark:text-slate-200"
+                >
+                  ชื่อ-นามสกุล หรือตำแหน่งผู้ลงชื่อรับทราบผล <span className="text-red-500">*</span>
+                </label>
+                <input
+                  id="ack-signer-name"
+                  type="text"
+                  autoFocus
+                  maxLength={120}
+                  value={ackSignerName}
+                  onChange={(e) => {
+                    setAckSignerName(e.target.value);
+                    if (ackError) setAckError(null);
+                  }}
+                  placeholder="เช่น นายสมชาย ใจดี (หัวหน้างาน)"
+                  className="w-full px-3 py-2 text-xs bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-500/20"
+                />
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  เมื่อยืนยันแล้ว รายการนี้จะเปลี่ยนสถานะเป็น &quot;รับทราบแล้ว&quot; และไม่สามารถย้อนกลับได้
+                </p>
+              </div>
+
+              {ackError && (
+                <div
+                  role="alert"
+                  className="flex items-start gap-2 px-3 py-2 rounded-lg bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900/60 text-red-700 dark:text-red-300"
+                >
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                  <span>{ackError}</span>
+                </div>
+              )}
+            </div>
+
+            <div className="px-5 py-3.5 bg-slate-50/70 dark:bg-slate-800/40 border-t border-slate-200 dark:border-slate-800 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={ackSubmitting}
+                onClick={() => setAckTarget(null)}
+                className="px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-50"
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="submit"
+                disabled={ackSubmitting || actionBusy}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg disabled:opacity-50"
+              >
+                {ackSubmitting ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    กำลังบันทึก...
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    ยืนยันลงชื่อรับทราบผล
+                  </>
+                )}
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

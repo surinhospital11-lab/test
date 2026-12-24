@@ -793,23 +793,30 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/generators/$(incoming().generatorId));
       allow update: if isAuthenticated()
         && isValidId(inspectionId)
-        && isValidInspectionRecord(incoming())
-        && incoming().id == existing().id
-        && incoming().hospitalId == existing().hospitalId
-        && incoming().generatorId == existing().generatorId
-        && incoming().inspectorUid == existing().inspectorUid
-        && incoming().createdAt == existing().createdAt
+        && existing().hospitalId == 'surin-hospital'
         && incoming().updatedAt == request.time
         && (
           // Action 1: Supervisor or Admin acknowledging pending inspection (Terminal State Lock)
-          (isSupervisorOrAdmin() && canAccessModule('generators') && existing().acknowledgedStatus == 'pending'
+          (isSupervisorOrAdmin()
+            && canAccessModule('generators')
+            && existing().acknowledgedStatus == 'pending'
             && incoming().acknowledgedStatus == 'acknowledged'
+            && incoming().acknowledgedBy is string
+            && incoming().acknowledgedBy.size() >= 1
+            && incoming().acknowledgedBy.size() <= 120
             && incoming().diff(existing()).affectedKeys().hasOnly(['acknowledgedBy', 'acknowledgedStatus', 'updatedAt']))
           ||
           // Action 2: Admin correction override
-          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
-            'issueDetails', 'correctiveAction', 'acknowledgedBy', 'acknowledgedStatus', 'overallResult', 'updatedAt'
-          ]))
+          (isAdmin()
+            && isValidInspectionRecord(incoming())
+            && incoming().id == existing().id
+            && incoming().hospitalId == existing().hospitalId
+            && incoming().generatorId == existing().generatorId
+            && incoming().inspectorUid == existing().inspectorUid
+            && incoming().createdAt == existing().createdAt
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'issueDetails', 'correctiveAction', 'acknowledgedBy', 'acknowledgedStatus', 'overallResult', 'updatedAt'
+            ]))
         );
       allow delete: if isAdmin() && isValidId(inspectionId);
     }
@@ -937,23 +944,30 @@ service cloud.firestore {
         && canInspectExtinguisherDoc(incoming().extinguisherId);
       allow update: if isAuthenticated()
         && isValidId(inspectionId)
-        && isValidExtinguisherInspection(incoming())
-        && incoming().id == existing().id
-        && incoming().hospitalId == existing().hospitalId
-        && incoming().extinguisherId == existing().extinguisherId
-        && incoming().inspectorUid == existing().inspectorUid
-        && incoming().createdAt == existing().createdAt
+        && existing().hospitalId == 'surin-hospital'
         && incoming().updatedAt == request.time
         && (
           // Action 1: Supervisor or Admin acknowledging pending inspection (Terminal State Lock)
-          (isSupervisorOrAdmin() && canAccessModule('extinguishers') && existing().acknowledgedStatus == 'pending'
+          (isSupervisorOrAdmin()
+            && canAccessModule('extinguishers')
+            && existing().acknowledgedStatus == 'pending'
             && incoming().acknowledgedStatus == 'acknowledged'
+            && incoming().acknowledgedBy is string
+            && incoming().acknowledgedBy.size() >= 1
+            && incoming().acknowledgedBy.size() <= 120
             && incoming().diff(existing()).affectedKeys().hasOnly(['acknowledgedBy', 'acknowledgedStatus', 'updatedAt']))
           ||
           // Action 2: Admin correction override
-          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
-            'issueDetails', 'correctiveAction', 'acknowledgedBy', 'acknowledgedStatus', 'overallResult', 'updatedAt'
-          ]))
+          (isAdmin()
+            && isValidExtinguisherInspection(incoming())
+            && incoming().id == existing().id
+            && incoming().hospitalId == existing().hospitalId
+            && incoming().extinguisherId == existing().extinguisherId
+            && incoming().inspectorUid == existing().inspectorUid
+            && incoming().createdAt == existing().createdAt
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'issueDetails', 'correctiveAction', 'acknowledgedBy', 'acknowledgedStatus', 'overallResult', 'updatedAt'
+            ]))
         );
       allow delete: if isAdmin() && isValidId(inspectionId);
     }
@@ -1003,22 +1017,29 @@ service cloud.firestore {
         && canAccessModule('electrical');
       allow update: if isAuthenticated()
         && isValidId(reportId)
-        && isValidElectricalShiftReport(incoming())
-        && incoming().id == existing().id
-        && incoming().hospitalId == existing().hospitalId
-        && incoming().technicianUid == existing().technicianUid
-        && incoming().createdAt == existing().createdAt
+        && existing().hospitalId == 'surin-hospital'
         && incoming().updatedAt == request.time
         && (
           // Action 1: Supervisor or Admin acknowledging pending shift report (Terminal State Lock)
-          (isSupervisorOrAdmin() && canAccessModule('electrical') && existing().acknowledgedStatus == 'pending'
+          (isSupervisorOrAdmin()
+            && canAccessModule('electrical')
+            && existing().acknowledgedStatus == 'pending'
             && incoming().acknowledgedStatus == 'acknowledged'
+            && incoming().acknowledgedBy is string
+            && incoming().acknowledgedBy.size() >= 1
+            && incoming().acknowledgedBy.size() <= 120
             && incoming().diff(existing()).affectedKeys().hasOnly(['acknowledgedBy', 'acknowledgedStatus', 'updatedAt']))
           ||
           // Action 2: Admin correction override
-          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
-            'workSummary', 'handoverNote', 'shiftStatus', 'acknowledgedBy', 'acknowledgedStatus', 'updatedAt'
-          ]))
+          (isAdmin()
+            && isValidElectricalShiftReport(incoming())
+            && incoming().id == existing().id
+            && incoming().hospitalId == existing().hospitalId
+            && incoming().technicianUid == existing().technicianUid
+            && incoming().createdAt == existing().createdAt
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'workSummary', 'handoverNote', 'shiftStatus', 'acknowledgedBy', 'acknowledgedStatus', 'updatedAt'
+            ]))
         );
       allow delete: if isAdmin() && isValidId(reportId);
     }
@@ -1074,23 +1095,30 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/firePumps/$(incoming().pumpId));
       allow update: if isAuthenticated()
         && isValidId(inspectionId)
-        && isValidFirePumpInspection(incoming())
-        && incoming().id == existing().id
-        && incoming().hospitalId == existing().hospitalId
-        && incoming().pumpId == existing().pumpId
-        && incoming().inspectorUid == existing().inspectorUid
-        && incoming().createdAt == existing().createdAt
+        && existing().hospitalId == 'surin-hospital'
         && incoming().updatedAt == request.time
         && (
           // Action 1: Supervisor or Admin acknowledging pending inspection (Terminal State Lock)
-          (isSupervisorOrAdmin() && canAccessModule('firepumps') && existing().acknowledgedStatus == 'pending'
+          (isSupervisorOrAdmin()
+            && canAccessModule('firepumps')
+            && existing().acknowledgedStatus == 'pending'
             && incoming().acknowledgedStatus == 'acknowledged'
+            && incoming().acknowledgedBy is string
+            && incoming().acknowledgedBy.size() >= 1
+            && incoming().acknowledgedBy.size() <= 120
             && incoming().diff(existing()).affectedKeys().hasOnly(['acknowledgedBy', 'acknowledgedStatus', 'updatedAt']))
           ||
           // Action 2: Admin correction override
-          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
-            'issueDetails', 'correctiveAction', 'acknowledgedBy', 'acknowledgedStatus', 'overallResult', 'updatedAt'
-          ]))
+          (isAdmin()
+            && isValidFirePumpInspection(incoming())
+            && incoming().id == existing().id
+            && incoming().hospitalId == existing().hospitalId
+            && incoming().pumpId == existing().pumpId
+            && incoming().inspectorUid == existing().inspectorUid
+            && incoming().createdAt == existing().createdAt
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'issueDetails', 'correctiveAction', 'acknowledgedBy', 'acknowledgedStatus', 'overallResult', 'updatedAt'
+            ]))
         );
       allow delete: if isAdmin() && isValidId(inspectionId);
     }

@@ -1617,9 +1617,14 @@ export function useFuelSystem() {
       }
 
       const safeName = sanitizeText(
-        supervisorName || staffProfile?.displayName || 'หัวหน้ากลุ่มงานโครงสร้างพื้นฐานฯ',
+        supervisorName.trim() || staffProfile?.displayName || 'หัวหน้ากลุ่มงานโครงสร้างพื้นฐานฯ',
         FIELD_LIMITS.acknowledgedBy
       );
+
+      if (!safeName) {
+        showToast('error', 'กรุณาระบุชื่อผู้ลงชื่อรับทราบผล');
+        return false;
+      }
 
       if (isCloudConnected && cloudGenerators.length > 0 && user) {
         setActionBusy(true);
@@ -1632,7 +1637,20 @@ export function useFuelSystem() {
           showToast('success', 'ลงชื่อรับทราบผลการตรวจสอบเรียบร้อยแล้ว');
           return true;
         } catch (error) {
-          handleFirestoreError(error, OperationType.UPDATE, `inspections/${inspectionId}`);
+          console.error('Failed to acknowledge inspection:', {
+            path: `inspections/${inspectionId}`,
+            userId: auth.currentUser?.uid,
+            error: error instanceof Error ? error.message : String(error),
+          });
+          const msg = error instanceof Error ? error.message : String(error);
+          if (msg.includes('permission-denied') || msg.includes('Missing or insufficient permissions')) {
+            showToast('error', 'ไม่สามารถลงชื่อรับทราบผลได้: ไม่มีสิทธิ์หรือข้อมูลรายการเดิมไม่ตรงรูปแบบ');
+          } else if (msg.includes('not-found') || msg.includes('No document to update')) {
+            showToast('error', 'ไม่พบรายการตรวจเช็กนี้ในฐานข้อมูล กรุณารีเฟรชหน้าแล้วลองใหม่');
+          } else {
+            showToast('error', 'ลงชื่อรับทราบผลไม่สำเร็จ กรุณาตรวจสอบการเชื่อมต่อแล้วลองใหม่');
+          }
+          return false;
         } finally {
           setActionBusy(false);
         }
@@ -1645,7 +1663,7 @@ export function useFuelSystem() {
             : item
         )
       );
-      showToast('success', 'บันทึกการรับทราบผลชั่วคราวแล้ว');
+      showToast('success', 'ลงชื่อรับทราบผลการตรวจสอบเรียบร้อยแล้ว');
       return true;
     },
     [permissions.canAcknowledge, staffProfile?.displayName, isCloudConnected, cloudGenerators.length, user, showToast]
