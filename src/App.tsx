@@ -551,16 +551,24 @@ export default function App() {
             setActiveModule('permissions');
             closeDrawer?.();
           }}
-          className={`w-full flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap ${
+          className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap ${
             activeModule === 'permissions'
               ? 'bg-slate-100 dark:bg-slate-800 text-accent'
               : 'text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-slate-100'
           }`}
         >
-          <ShieldCheck className="w-4 h-4 shrink-0" />
-          <span className="truncate">
-            {system.isAdmin ? 'ผู้ใช้งานและสิทธิ์' : 'สิทธิ์การใช้งานของฉัน'}
+          <span className="inline-flex items-center gap-3 min-w-0">
+            <ShieldCheck className="w-4 h-4 shrink-0" />
+            <span className="truncate">
+              {system.isAdmin ? 'ผู้ใช้งานและสิทธิ์' : 'สิทธิ์การใช้งานของฉัน'}
+            </span>
           </span>
+          {system.isAdmin &&
+            system.staffList.filter((m) => (m.status || 'active') === 'suspended').length > 0 && (
+              <span className="px-1.5 py-0.5 text-[11px] font-mono-num font-semibold rounded-md bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 shrink-0">
+                {system.staffList.filter((m) => (m.status || 'active') === 'suspended').length}
+              </span>
+            )}
         </button>
 
         <button
@@ -898,9 +906,12 @@ export default function App() {
               privacyMode={display.settings.privacyMode}
               staffList={system.staffList}
               roleInvites={system.roleInvites}
+              staffDirectoryError={system.staffDirectoryError}
+              refreshingStaff={system.refreshingStaff}
               extinguishers={extinguisherSystem.extinguishers}
               buildings={buildingSystem.buildings}
               actionBusy={system.actionBusy}
+              onRefreshStaffDirectory={system.refreshStaffDirectory}
               onUpdateOwnProfile={system.updateOwnProfile}
               onUpdateStaffRoleAndStatus={system.updateStaffRoleAndStatus}
               onUpdateStaffExtinguisherZones={system.updateStaffExtinguisherZones}

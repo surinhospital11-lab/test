@@ -1,10 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import {
+  AlertCircle,
   Building2,
   Check,
   MapPin,
   Minus,
   Plus,
+  RefreshCw,
   Save,
   ShieldCheck,
   Trash2,
@@ -54,9 +56,12 @@ interface UsersPermissionsViewProps {
   privacyMode?: boolean;
   staffList: StaffProfile[];
   roleInvites: RoleInvite[];
+  staffDirectoryError?: string | null;
+  refreshingStaff?: boolean;
   extinguishers: Extinguisher[];
   buildings?: BuildingRecord[];
   actionBusy: boolean;
+  onRefreshStaffDirectory?: () => Promise<boolean>;
   onUpdateOwnProfile: (displayName: string, department: string) => Promise<boolean>;
   onUpdateStaffRoleAndStatus: (
     targetUid: string,
@@ -93,9 +98,12 @@ export const UsersPermissionsView: React.FC<UsersPermissionsViewProps> = ({
   privacyMode = false,
   staffList,
   roleInvites,
+  staffDirectoryError = null,
+  refreshingStaff = false,
   extinguishers,
   buildings,
   actionBusy,
+  onRefreshStaffDirectory,
   onUpdateOwnProfile,
   onUpdateStaffRoleAndStatus,
   onUpdateStaffExtinguisherZones,
@@ -477,14 +485,37 @@ export const UsersPermissionsView: React.FC<UsersPermissionsViewProps> = ({
                 </p>
               </div>
             </div>
-            {staffList.some((m) => (m.status || 'active') === 'suspended') && (
-              <span className="text-xs font-semibold text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 px-3 py-1 rounded-lg whitespace-nowrap">
-                รออนุมัติ / ระงับสิทธิ์{' '}
-                {staffList.filter((m) => (m.status || 'active') === 'suspended').length}{' '}
-                บัญชี
-              </span>
-            )}
+            <div className="flex flex-wrap items-center gap-2">
+              {staffList.some((m) => (m.status || 'active') === 'suspended') && (
+                <span className="text-xs font-semibold text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 px-3 py-1 rounded-lg whitespace-nowrap">
+                  รออนุมัติ / ระงับสิทธิ์{' '}
+                  {staffList.filter((m) => (m.status || 'active') === 'suspended').length}{' '}
+                  บัญชี
+                </span>
+              )}
+              {onRefreshStaffDirectory && (
+                <button
+                  type="button"
+                  disabled={refreshingStaff}
+                  onClick={() => void onRefreshStaffDirectory()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-50 whitespace-nowrap"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${refreshingStaff ? 'animate-spin' : ''}`} />
+                  {refreshingStaff ? 'กำลังโหลด...' : 'รีเฟรชรายชื่อ'}
+                </button>
+              )}
+            </div>
           </div>
+
+          {staffDirectoryError && (
+            <div
+              role="alert"
+              className="mx-6 mt-4 p-3 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300 flex items-center gap-2"
+            >
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{staffDirectoryError}</span>
+            </div>
+          )}
 
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-sm">
@@ -835,8 +866,22 @@ export const UsersPermissionsView: React.FC<UsersPermissionsViewProps> = ({
             )}
           </form>
 
-          {roleInvites.length > 0 && (
-            <div className="pt-2 overflow-x-auto">
+          <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                รายการกำหนดสิทธิ์ล่วงหน้า ({roleInvites.length} รายการ)
+              </h3>
+              <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                หากบัญชีที่ระบุเคยลงทะเบียนไว้แล้ว ระบบจะอนุมัติและอัปเดตสิทธิ์ในตารางด้านบนให้ทันที
+              </span>
+            </div>
+
+            {roleInvites.length === 0 ? (
+              <div className="py-4 px-4 rounded-lg bg-slate-50 dark:bg-slate-800/40 border border-dashed border-slate-200 dark:border-slate-700 text-xs text-slate-500 dark:text-slate-400">
+                ยังไม่มีรายการกำหนดสิทธิ์ล่วงหน้า
+              </div>
+            ) : (
+            <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
                   <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
@@ -904,7 +949,8 @@ export const UsersPermissionsView: React.FC<UsersPermissionsViewProps> = ({
                 </tbody>
               </table>
             </div>
-          )}
+            )}
+          </div>
         </section>
       )}
 

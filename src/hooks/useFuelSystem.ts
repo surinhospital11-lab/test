@@ -157,6 +157,8 @@ export function useFuelSystem() {
   const [cloudSettings, setCloudSettings] = useState<HospitalSettings | null>(null);
   const [staffList, setStaffList] = useState<StaffProfile[]>([]);
   const [roleInvites, setRoleInvites] = useState<RoleInvite[]>([]);
+  const [staffDirectoryError, setStaffDirectoryError] = useState<string | null>(null);
+  const [refreshingStaff, setRefreshingStaff] = useState(false);
 
   const [localGenerators, setLocalGenerators] = useState<Generator[]>(INITIAL_SURIN_GENERATORS);
   const [localInspections, setLocalInspections] = useState<InspectionRecord[]>(HISTORICAL_INSPECTIONS);
@@ -540,13 +542,16 @@ export function useFuelSystem() {
     if (!authReady || !user || !staffReady || !isAdmin || isSuspended) {
       setStaffList([]);
       setRoleInvites([]);
+      setStaffDirectoryError(null);
       return;
     }
+
+    setStaffDirectoryError(null);
 
     const staffQuery = query(
       collection(db, 'staff'),
       where('hospitalId', '==', HOSPITAL_ID),
-      limit(100)
+      limit(300)
     );
     const unsubStaff = onSnapshot(
       staffQuery,
@@ -554,33 +559,51 @@ export function useFuelSystem() {
         const rows = snap.docs
           .map((d) => {
             const raw = d.data() as StaffProfile;
-            return { ...raw, status: raw.status || 'active' };
+            return { ...raw, uid: raw.uid || d.id, status: raw.status || 'active' };
           })
           .sort((a, b) => {
             if (a.status !== b.status) {
               return a.status === 'suspended' ? -1 : 1;
             }
-            return a.email.localeCompare(b.email);
+            return (a.email || '').localeCompare(b.email || '');
           });
         setStaffList(rows);
+        setStaffDirectoryError(null);
       },
-      (error) => handleFirestoreError(error, OperationType.LIST, 'staff')
+      (error) => {
+        console.error('Failed to list staff directory:', {
+          path: 'staff',
+          userId: user.uid,
+          error: error instanceof Error ? error.message : String(error),
+        });
+        setStaffDirectoryError('ไม่สามารถโหลดรายชื่อสมาชิกที่ลงทะเบียนได้ กรุณากดปุ่มรีเฟรชรายชื่อ');
+      }
     );
 
     const inviteQuery = query(
       collection(db, 'roleInvites'),
       where('hospitalId', '==', HOSPITAL_ID),
-      limit(100)
+      limit(300)
     );
     const unsubInvites = onSnapshot(
       inviteQuery,
       (snap) => {
         const rows = snap.docs
-          .map((d) => d.data() as RoleInvite)
-          .sort((a, b) => a.email.localeCompare(b.email));
+          .map((d) => {
+            const raw = d.data() as RoleInvite;
+            return { ...raw, id: raw.id || d.id };
+          })
+          .sort((a, b) => (a.email || '').localeCompare(b.email || ''));
         setRoleInvites(rows);
       },
-      (error) => handleFirestoreError(error, OperationType.LIST, 'roleInvites')
+      (error) => {
+        console.error('Failed to list roleInvites:', {
+          path: 'roleInvites',
+          userId: user.uid,
+          error: error instanceof Error ? error.message : String(error),
+        });
+        setStaffDirectoryError('ไม่สามารถโหลดรายการกำหนดสิทธิ์ล่วงหน้าได้ กรุณากดปุ่มรีเฟรชรายชื่อ');
+      }
     );
 
     return () => {
@@ -588,6 +611,64 @@ export function useFuelSystem() {
       unsubInvites();
     };
   }, [authReady, user, staffReady, isAdmin, isSuspended]);
+
+  const refreshStaffDirectory = useCallback(async () => {
+    if (!user || !isAdmin || isSuspended) return false;
+    setRefreshingStaff(true);
+    setStaffDirectoryError(null);
+    try {
+      const [staffSnap, inviteSnap] = await Promise.all([
+        getDocs(
+          query(
+            collection(db, 'staff'),
+            where('hospitalId', '==', HOSPITAL_ID),
+            limit(300)
+          )
+        ),
+        getDocs(
+          query(
+            collection(db, 'roleInvites'),
+            where('hospitalId', '==', HOSPITAL_ID),
+            limit(300)
+          )
+        ),
+      ]);
+      const staffRows = staffSnap.docs
+        .map((d) => {
+          const raw = d.data() as StaffProfile;
+          return { ...raw, uid: raw.uid || d.id, status: raw.status || 'active' };
+        })
+        .sort((a, b) => {
+          if (a.status !== b.status) {
+            return a.status === 'suspended' ? -1 : 1;
+          }
+          return (a.email || '').localeCompare(b.email || '');
+        });
+      const inviteRows = inviteSnap.docs
+        .map((d) => {
+          const raw = d.data() as RoleInvite;
+          return { ...raw, id: raw.id || d.id };
+        })
+        .sort((a, b) => (a.email || '').localeCompare(b.email || ''));
+      setStaffList(staffRows);
+      setRoleInvites(inviteRows);
+      showToast(
+        'success',
+        `โหลดรายชื่อล่าสุดแล้ว: ลงทะเบียน ${staffRows.length} บัญชี · สิทธิ์ล่วงหน้า ${inviteRows.length} รายการ`
+      );
+      return true;
+    } catch (error) {
+      console.error('Failed to refresh staff directory:', {
+        userId: user.uid,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      setStaffDirectoryError('รีเฟรชรายชื่อไม่สำเร็จ กรุณาตรวจสอบการเชื่อมต่อแล้วลองใหม่');
+      showToast('error', 'รีเฟรชรายชื่อไม่สำเร็จ กรุณาลองใหม่อีกครั้ง');
+      return false;
+    } finally {
+      setRefreshingStaff(false);
+    }
+  }, [user, isAdmin, isSuspended, showToast]);
 
   const isCloudConnected = Boolean(user && staffReady && !isSuspended);
   const needsCloudSeed = isCloudConnected && hasLoadedCloudGenerators && cloudGenerators.length === 0;
@@ -1957,15 +2038,51 @@ export function useFuelSystem() {
           : nextAllowedModules !== undefined
           ? normalizeAllowedModules(nextAllowedModules)
           : [...ALL_MODULES];
+      const safeDisplayName =
+        sanitizeText(displayName, FIELD_LIMITS.inspectorName) || 'เจ้าหน้าที่ตรวจเช็ก';
+      const safeDepartment =
+        sanitizeText(department, FIELD_LIMITS.department) ||
+        'กลุ่มงานโครงสร้างพื้นฐานและวิศวกรรมทางการแพทย์';
       setActionBusy(true);
       try {
+        // If this member has already registered in /staff, activate and update their profile directly.
+        const matchedStaff = staffList.find(
+          (m) => (m.email || '').trim().toLowerCase() === normalizedEmail.toLowerCase()
+        );
+        if (matchedStaff && matchedStaff.uid !== user.uid) {
+          await updateDoc(doc(db, 'staff', matchedStaff.uid), {
+            displayName: safeDisplayName,
+            department: safeDepartment,
+            role,
+            status: 'active',
+            assignedExtinguisherZones: cleanZones,
+            allowedModules: cleanModules,
+            updatedAt: serverTimestamp(),
+          });
+          // Clean up any stale pre-assign invite doc for the same identifier
+          try {
+            const staleRef = doc(db, 'roleInvites', inviteId);
+            const staleSnap = await getDoc(staleRef);
+            if (staleSnap.exists()) {
+              await deleteDoc(staleRef);
+            }
+          } catch {
+            // Non-blocking cleanup
+          }
+          showToast(
+            'success',
+            `อนุมัติและอัปเดตสิทธิ์ให้สมาชิก ${safeDisplayName} เรียบร้อยแล้ว`
+          );
+          return true;
+        }
+
         const ref = doc(db, 'roleInvites', inviteId);
         const existing = await getDoc(ref);
         if (existing.exists()) {
           await updateDoc(ref, {
-            displayName: sanitizeText(displayName, FIELD_LIMITS.inspectorName),
+            displayName: safeDisplayName,
             role,
-            department: sanitizeText(department, FIELD_LIMITS.department),
+            department: safeDepartment,
             assignedExtinguisherZones: cleanZones,
             allowedModules: cleanModules,
             updatedAt: serverTimestamp(),
@@ -1975,9 +2092,9 @@ export function useFuelSystem() {
             id: inviteId,
             hospitalId: HOSPITAL_ID,
             email: normalizedEmail,
-            displayName: sanitizeText(displayName, FIELD_LIMITS.inspectorName),
+            displayName: safeDisplayName,
             role,
-            department: sanitizeText(department, FIELD_LIMITS.department),
+            department: safeDepartment,
             assignedExtinguisherZones: cleanZones,
             allowedModules: cleanModules,
             createdByUid: user.uid,
@@ -1985,7 +2102,10 @@ export function useFuelSystem() {
             updatedAt: serverTimestamp(),
           });
         }
-        showToast('success', `บันทึกการกำหนดสิทธิ์ล่วงหน้าให้ ${normalizedEmail} แล้ว`);
+        showToast(
+          'success',
+          `บันทึกสิทธิ์ล่วงหน้าให้ ${normalizedEmail} แล้ว (แสดงในรายการกำหนดสิทธิ์ล่วงหน้าด้านล่าง)`
+        );
         return true;
       } catch (error) {
         console.error('Failed to save roleInvite:', {
@@ -1998,7 +2118,7 @@ export function useFuelSystem() {
         setActionBusy(false);
       }
     },
-    [user, isAdmin, showToast]
+    [user, isAdmin, staffList, showToast]
   );
 
   const deleteRoleInvite = useCallback(
@@ -2051,6 +2171,8 @@ export function useFuelSystem() {
     settings,
     staffList,
     roleInvites,
+    staffDirectoryError,
+    refreshingStaff,
     photoCache,
     clearAuthError,
     handleSignIn,
@@ -2078,6 +2200,7 @@ export function useFuelSystem() {
     updateStaffAllowedModules,
     upsertRoleInvite,
     deleteRoleInvite,
+    refreshStaffDirectory,
     showToast,
     clearToast,
   };
