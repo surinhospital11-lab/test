@@ -148,6 +148,8 @@ export function useFuelSystem() {
   const [authReady, setAuthReady] = useState(false);
   const [staffProfile, setStaffProfile] = useState<StaffProfile | null>(null);
   const [staffReady, setStaffReady] = useState(false);
+  const [staffError, setStaffError] = useState<string | null>(null);
+  const [staffRetrySeq, setStaffRetrySeq] = useState(0);
 
   const [cloudGenerators, setCloudGenerators] = useState<Generator[]>([]);
   const [cloudInspections, setCloudInspections] = useState<InspectionRecord[]>([]);
@@ -207,6 +209,8 @@ export function useFuelSystem() {
       if (!firebaseUser) {
         setStaffProfile(null);
         setStaffReady(false);
+        setStaffError(null);
+        pendingRegistrationRef.current = null;
         setCloudGenerators([]);
         setCloudInspections([]);
         setCloudRefills([]);
@@ -221,6 +225,12 @@ export function useFuelSystem() {
     return unsubscribe;
   }, []);
 
+  const retryStaffBootstrap = useCallback(() => {
+    setStaffError(null);
+    setStaffReady(false);
+    setStaffRetrySeq((prev) => prev + 1);
+  }, []);
+
   // Ensure signed-in user has a staff profile (respecting pre-assigned roleInvites) and subscribe live to role/status changes
   useEffect(() => {
     if (!authReady || !user) return;
@@ -229,6 +239,7 @@ export function useFuelSystem() {
 
     const bootstrapStaffProfile = async () => {
       const staffPath = `staff/${user.uid}`;
+      setStaffError(null);
       try {
         const staffRef = doc(db, 'staff', user.uid);
         const snap = await getDoc(staffRef);
@@ -239,7 +250,6 @@ export function useFuelSystem() {
             user.emailVerified && user.email === BOOTSTRAPPED_ADMIN_EMAIL;
 
           const pendingReg = pendingRegistrationRef.current;
-          pendingRegistrationRef.current = null;
 
           let assignedRole: StaffRole = isBootstrappedAdmin ? 'admin' : 'viewer';
           let assignedStatus: AccountStatus = isBootstrappedAdmin ? 'active' : 'suspended';
@@ -255,6 +265,7 @@ export function useFuelSystem() {
           let assignedDept =
             pendingReg?.department ||
             'กลุ่มงานโครงสร้างพื้นฐานและวิศวกรรมทางการแพทย์';
+          let claimedFromInvite = false;
 
           if (!isBootstrappedAdmin && user.email) {
             const inviteId = emailToInviteId(user.email);
@@ -267,11 +278,13 @@ export function useFuelSystem() {
                 if (canClaimRole) {
                   assignedRole = inv.role;
                   assignedStatus = 'active';
+                  claimedFromInvite = true;
+                  // Preserve exact array order so Firestore's order-sensitive == rule matches.
                   if (Array.isArray(inv.assignedExtinguisherZones)) {
-                    assignedZones = inv.assignedExtinguisherZones;
+                    assignedZones = [...inv.assignedExtinguisherZones];
                   }
                   if (Array.isArray(inv.allowedModules)) {
-                    assignedModules = normalizeAllowedModules(inv.allowedModules);
+                    assignedModules = [...inv.allowedModules];
                   } else {
                     assignedModules = undefined;
                   }
@@ -284,23 +297,51 @@ export function useFuelSystem() {
             }
           }
 
-          const newProfile: Record<string, unknown> = {
-            uid: user.uid,
-            displayName: sanitizeText(assignedName, FIELD_LIMITS.inspectorName),
-            email: sanitizeText((user.email || 'staff@surinhospital.go.th').toLowerCase(), 160),
-            role: assignedRole,
-            status: assignedStatus,
-            department: sanitizeText(assignedDept, FIELD_LIMITS.department),
-            hospitalId: HOSPITAL_ID,
-            assignedExtinguisherZones: assignedZones,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          };
-          if (assignedModules !== undefined) {
-            newProfile.allowedModules = assignedModules;
-          }
+          const safeDisplayName =
+            sanitizeText(assignedName, FIELD_LIMITS.inspectorName) || 'เจ้าหน้าที่ตรวจเช็ก';
+          const safeDepartment =
+            sanitizeText(assignedDept, FIELD_LIMITS.department) ||
+            'กลุ่มงานโครงสร้างพื้นฐานและวิศวกรรมทางการแพทย์';
+          const safeEmail =
+            sanitizeText((user.email || 'staff@surinhospital.go.th').toLowerCase(), 160) ||
+            'staff@surinhospital.go.th';
 
-          await setDoc(staffRef, newProfile);
+          const buildProfilePayload = (usePendingFallback: boolean): Record<string, unknown> => {
+            const payload: Record<string, unknown> = {
+              uid: user.uid,
+              displayName: safeDisplayName,
+              email: safeEmail,
+              role: usePendingFallback ? 'viewer' : assignedRole,
+              status: usePendingFallback ? 'suspended' : assignedStatus,
+              department: safeDepartment,
+              hospitalId: HOSPITAL_ID,
+              assignedExtinguisherZones: usePendingFallback ? [] : assignedZones,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            };
+            if (usePendingFallback) {
+              payload.allowedModules = [];
+            } else if (assignedModules !== undefined) {
+              payload.allowedModules = assignedModules;
+            }
+            return payload;
+          };
+
+          try {
+            await setDoc(staffRef, buildProfilePayload(false));
+          } catch (writeErr) {
+            if (claimedFromInvite) {
+              console.warn('Invite claim failed; falling back to pending approval profile:', writeErr);
+              await setDoc(staffRef, buildProfilePayload(true));
+              showToast(
+                'info',
+                'บันทึกบัญชีสมัครใช้งานแล้ว ขณะนี้อยู่ระหว่างรอผู้ดูแลระบบอนุมัติสิทธิ์'
+              );
+            } else {
+              throw writeErr;
+            }
+          }
+          pendingRegistrationRef.current = null;
           if (!active) return;
         }
 
@@ -314,15 +355,32 @@ export function useFuelSystem() {
                 ...raw,
                 status: raw.status || 'active',
               });
+              setStaffError(null);
               setStaffReady(true);
             }
           },
           (error) => {
-            handleFirestoreError(error, OperationType.GET, staffPath);
+            if (!active) return;
+            console.error('Staff profile listener error:', {
+              path: staffPath,
+              userId: user.uid,
+              error: error instanceof Error ? error.message : String(error),
+            });
+            setStaffError('ไม่สามารถโหลดข้อมูลสิทธิ์ผู้ใช้งานได้ กรุณากดลองใหม่อีกครั้ง');
+            showToast('error', 'ไม่สามารถโหลดข้อมูลสิทธิ์ผู้ใช้งานได้ กรุณาลองใหม่');
           }
         );
       } catch (error) {
-        handleFirestoreError(error, OperationType.WRITE, staffPath);
+        if (!active) return;
+        console.error('Staff profile bootstrap error:', {
+          path: staffPath,
+          userId: user.uid,
+          error: error instanceof Error ? error.message : String(error),
+        });
+        setStaffError(
+          'ไม่สามารถบันทึกข้อมูลบัญชีผู้สมัครลงฐานข้อมูลได้ กรุณากดลองใหม่อีกครั้ง หรือติดต่อผู้ดูแลระบบ'
+        );
+        showToast('error', 'ไม่สามารถบันทึกข้อมูลบัญชีผู้สมัครได้ กรุณากดลองใหม่อีกครั้ง');
       }
     };
 
@@ -331,7 +389,7 @@ export function useFuelSystem() {
       active = false;
       if (unsubSelf) unsubSelf();
     };
-  }, [authReady, user]);
+  }, [authReady, user, staffRetrySeq, showToast]);
 
   const isSuspended = Boolean(staffProfile && staffProfile.status === 'suspended');
 
@@ -679,7 +737,16 @@ export function useFuelSystem() {
           normalized.email,
           params.password
         );
-        await updateProfile(cred.user, { displayName: cleanName });
+        try {
+          await updateProfile(cred.user, { displayName: cleanName });
+        } catch (profileErr) {
+          console.warn('Could not update auth displayName immediately:', profileErr);
+        }
+        try {
+          await cred.user.getIdToken(true);
+        } catch {
+          // Keep proceeding with the issued session token
+        }
         showToast('success', 'สร้างบัญชีเรียบร้อยแล้ว กำลังตรวจสอบสิทธิ์การเข้าใช้งาน');
         return true;
       } catch (error) {
@@ -1714,17 +1781,28 @@ export function useFuelSystem() {
   const updateOwnProfile = useCallback(
     async (displayName: string, department: string) => {
       if (!user || !staffReady) return false;
+      const safeName = sanitizeText(displayName, FIELD_LIMITS.inspectorName);
+      const safeDept = sanitizeText(department, FIELD_LIMITS.department);
+      if (!safeName || !safeDept) {
+        showToast('error', 'กรุณากรอกชื่อ-นามสกุลและหน่วยงานให้ครบถ้วน');
+        return false;
+      }
       setActionBusy(true);
       try {
         await updateDoc(doc(db, 'staff', user.uid), {
-          displayName: sanitizeText(displayName, FIELD_LIMITS.inspectorName),
-          department: sanitizeText(department, FIELD_LIMITS.department),
+          displayName: safeName,
+          department: safeDept,
           updatedAt: serverTimestamp(),
         });
         showToast('success', 'อัปเดตข้อมูลส่วนตัวเรียบร้อยแล้ว');
         return true;
       } catch (error) {
-        handleFirestoreError(error, OperationType.UPDATE, `staff/${user.uid}`);
+        console.error('Failed to update own profile:', {
+          path: `staff/${user.uid}`,
+          error: error instanceof Error ? error.message : String(error),
+        });
+        showToast('error', 'บันทึกข้อมูลส่วนตัวไม่สำเร็จ กรุณาลองใหม่อีกครั้ง');
+        return false;
       } finally {
         setActionBusy(false);
       }
@@ -1773,7 +1851,11 @@ export function useFuelSystem() {
         showToast('success', 'อัปเดตสิทธิ์และสถานะบัญชีผู้ใช้งานเรียบร้อยแล้ว');
         return true;
       } catch (error) {
-        handleFirestoreError(error, OperationType.UPDATE, `staff/${targetUid}`);
+        console.error('Failed to update staff role/status:', {
+          path: `staff/${targetUid}`,
+          error: error instanceof Error ? error.message : String(error),
+        });
+        showToast('error', 'อัปเดตสิทธิ์และสถานะบัญชีไม่สำเร็จ กรุณาลองใหม่อีกครั้ง');
         return false;
       } finally {
         setActionBusy(false);
@@ -1798,7 +1880,11 @@ export function useFuelSystem() {
         showToast('success', 'บันทึกขอบเขตอาคารและชั้นตรวจถังดับเพลิงเรียบร้อยแล้ว');
         return true;
       } catch (error) {
-        handleFirestoreError(error, OperationType.UPDATE, `staff/${targetUid}`);
+        console.error('Failed to update staff extinguisher zones:', {
+          path: `staff/${targetUid}`,
+          error: error instanceof Error ? error.message : String(error),
+        });
+        showToast('error', 'บันทึกขอบเขตอาคารและชั้นไม่สำเร็จ กรุณาลองใหม่อีกครั้ง');
         return false;
       } finally {
         setActionBusy(false);
@@ -1827,7 +1913,11 @@ export function useFuelSystem() {
         showToast('success', 'บันทึกสิทธิ์การเข้าถึงโมดูลเรียบร้อยแล้ว');
         return true;
       } catch (error) {
-        handleFirestoreError(error, OperationType.UPDATE, `staff/${targetUid}`);
+        console.error('Failed to update staff allowed modules:', {
+          path: `staff/${targetUid}`,
+          error: error instanceof Error ? error.message : String(error),
+        });
+        showToast('error', 'บันทึกสิทธิ์การเข้าถึงโมดูลไม่สำเร็จ กรุณาลองใหม่อีกครั้ง');
         return false;
       } finally {
         setActionBusy(false);
@@ -1898,7 +1988,11 @@ export function useFuelSystem() {
         showToast('success', `บันทึกการกำหนดสิทธิ์ล่วงหน้าให้ ${normalizedEmail} แล้ว`);
         return true;
       } catch (error) {
-        handleFirestoreError(error, OperationType.WRITE, `roleInvites/${inviteId}`);
+        console.error('Failed to save roleInvite:', {
+          path: `roleInvites/${inviteId}`,
+          error: error instanceof Error ? error.message : String(error),
+        });
+        showToast('error', 'บันทึกการกำหนดสิทธิ์ล่วงหน้าไม่สำเร็จ กรุณาตรวจสอบข้อมูลแล้วลองใหม่');
         return false;
       } finally {
         setActionBusy(false);
@@ -1916,7 +2010,12 @@ export function useFuelSystem() {
         showToast('success', 'ลบรายการกำหนดสิทธิ์ล่วงหน้าแล้ว');
         return true;
       } catch (error) {
-        handleFirestoreError(error, OperationType.DELETE, `roleInvites/${inviteId}`);
+        console.error('Failed to delete roleInvite:', {
+          path: `roleInvites/${inviteId}`,
+          error: error instanceof Error ? error.message : String(error),
+        });
+        showToast('error', 'ลบรายการกำหนดสิทธิ์ล่วงหน้าไม่สำเร็จ กรุณาลองใหม่อีกครั้ง');
+        return false;
       } finally {
         setActionBusy(false);
       }
@@ -1929,6 +2028,8 @@ export function useFuelSystem() {
     authReady,
     staffProfile,
     staffReady,
+    staffError,
+    retryStaffBootstrap,
     currentRole,
     permissions,
     allowedModules,
