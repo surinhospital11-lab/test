@@ -298,7 +298,7 @@ export function useElectricalDutySystem({
           a.shiftDate.localeCompare(b.shiftDate)
         );
       });
-      showToast('info', `บันทึกตารางเวรวันที่ ${payload.shiftDate} ในโหมดตัวอย่างแล้ว`);
+      showToast('success', `บันทึกตารางเวรวันที่ ${payload.shiftDate} ในโหมดตัวอย่างแล้ว`);
       return true;
     },
     [permissions.canEditSettings, user, isCloudConnected, cloudShifts, showToast]
@@ -326,7 +326,7 @@ export function useElectricalDutySystem({
       }
 
       setLocalShifts((prev) => prev.filter((s) => s.id !== shiftId));
-      showToast('info', 'ลบรายการเวรในโหมดตัวอย่างแล้ว');
+      showToast('success', 'ลบรายการเวรในโหมดตัวอย่างแล้ว');
       return true;
     },
     [permissions.canEditSettings, isCloudConnected, user, cloudShifts, showToast]
@@ -422,7 +422,7 @@ export function useElectricalDutySystem({
       }
 
       setLocalReports((prev) => [reportDoc, ...prev]);
-      showToast('info', 'บันทึกรายงานช่างเวรไฟฟ้าในโหมดตัวอย่างแล้ว');
+      showToast('success', 'บันทึกรายงานช่างเวรไฟฟ้าในโหมดตัวอย่างแล้ว');
       return true;
     },
     [permissions.canInspect, staffDisplayName, user, isCloudConnected, showToast]
@@ -469,7 +469,7 @@ export function useElectricalDutySystem({
             : r
         )
       );
-      showToast('info', 'บันทึกการรับทราบผลชั่วคราวแล้ว');
+      showToast('success', 'บันทึกการรับทราบผลชั่วคราวแล้ว');
       return true;
     },
     [permissions.canAcknowledge, staffDisplayName, isCloudConnected, user, cloudReports, showToast]
@@ -501,7 +501,7 @@ export function useElectricalDutySystem({
       }
 
       setLocalReports((prev) => prev.filter((r) => r.id !== reportId));
-      showToast('info', 'ลบรายงานช่างเวรไฟฟ้าในโหมดตัวอย่างแล้ว');
+      showToast('success', 'ลบรายงานช่างเวรไฟฟ้าในโหมดตัวอย่างแล้ว');
       return true;
     },
     [permissions.canDeleteInspections, isCloudConnected, user, cloudReports, showToast]

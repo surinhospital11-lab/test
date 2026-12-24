@@ -835,7 +835,7 @@ export function useFuelSystem() {
       }
 
       setLocalInspections((prev) => prev.filter((r) => r.id !== inspectionId));
-      showToast('info', 'ลบรายการตรวจเช็กออกจากโหมดตัวอย่างแล้ว');
+      showToast('success', 'ลบรายการตรวจเช็กออกจากโหมดตัวอย่างแล้ว');
       return true;
     },
     [permissions.canDeleteInspections, inspections, isCloudConnected, user, showToast]
@@ -867,7 +867,7 @@ export function useFuelSystem() {
     }
 
     setLocalInspections([]);
-    showToast('info', 'ลบข้อมูลการตรวจเช็กทั้งหมดในโหมดตัวอย่างแล้ว');
+    showToast('success', 'ลบข้อมูลการตรวจเช็กทั้งหมดในโหมดตัวอย่างแล้ว');
     return true;
   }, [permissions.canDeleteInspections, isCloudConnected, user, clearCloudInspectionsInternal, showToast]);
 
@@ -1004,14 +1004,14 @@ export function useFuelSystem() {
       // Local preview merge or replace
       if (replaceExisting) {
         setLocalInspections(records);
-        showToast('info', `ล้างข้อมูลเก่าและนำเข้าประวัติใหม่ ${records.length} รายการในโหมดตัวอย่างแล้ว`);
+        showToast('success', `ล้างข้อมูลเก่าและนำเข้าประวัติใหม่ ${records.length} รายการในโหมดตัวอย่างแล้ว`);
       } else {
         setLocalInspections((prev) => {
           const existingIds = new Set(prev.map((r) => r.id));
           const additions = records.filter((r) => !existingIds.has(r.id));
           return [...additions, ...prev];
         });
-        showToast('info', `นำเข้าประวัติ ${records.length} รายการในโหมดตัวอย่างแล้ว`);
+        showToast('success', `นำเข้าประวัติ ${records.length} รายการในโหมดตัวอย่างแล้ว`);
       }
       return true;
     },
@@ -1223,7 +1223,7 @@ export function useFuelSystem() {
         )
       );
       showToast(
-        'info',
+        'success',
         `บันทึกผลตรวจ ${targetGen.name} ชั่วคราวแล้ว (กรุณานำเข้าทะเบียนตั้งต้น 10 เครื่องลงฐานข้อมูลเพื่อบันทึกถาวร)`
       );
       return true;
@@ -1348,7 +1348,7 @@ export function useFuelSystem() {
             : g
         )
       );
-      showToast('info', `บันทึกการเติมน้ำมัน ${targetGen.name} ชั่วคราวแล้ว`);
+      showToast('success', `บันทึกการเติมน้ำมัน ${targetGen.name} ชั่วคราวแล้ว`);
       return true;
     },
     [permissions.canRefill, generators, settings, user, isCloudConnected, cloudGenerators.length, showToast]
@@ -1429,7 +1429,7 @@ export function useFuelSystem() {
             : g
         )
       );
-      showToast('info', `อัปเดตข้อมูล ${targetGen.name} ชั่วคราวแล้ว`);
+      showToast('success', `อัปเดตข้อมูล ${targetGen.name} ชั่วคราวแล้ว`);
       return true;
     },
     [permissions.canEditSpecs, generators, isCloudConnected, cloudGenerators.length, user, staffProfile, showToast]
@@ -1519,7 +1519,7 @@ export function useFuelSystem() {
       setLocalGenerators((prev) =>
         [...prev, newGen].sort(compareByUnitAndCode)
       );
-      showToast('info', `เพิ่ม ${newGen.name} ในโหมดตัวอย่างแล้ว`);
+      showToast('success', `เพิ่ม ${newGen.name} ในโหมดตัวอย่างแล้ว`);
       return true;
     },
     [permissions.canManageEquipment, generators, staffProfile?.displayName, user, isCloudConnected, showToast]
@@ -1603,7 +1603,7 @@ export function useFuelSystem() {
         setLocalInspections((prev) => prev.filter((r) => r.generatorId !== generatorId));
         setLocalRefills((prev) => prev.filter((r) => r.generatorId !== generatorId));
       }
-      showToast('info', `ลบ ${targetGen.name} ออกจากทะเบียนชั่วคราวแล้ว`);
+      showToast('success', `ลบ ${targetGen.name} ออกจากทะเบียนชั่วคราวแล้ว`);
       return true;
     },
     [permissions.canManageEquipment, generators, isCloudConnected, user, cloudGenerators, showToast]
@@ -1645,7 +1645,7 @@ export function useFuelSystem() {
             : item
         )
       );
-      showToast('info', 'บันทึกการรับทราบผลชั่วคราวแล้ว');
+      showToast('success', 'บันทึกการรับทราบผลชั่วคราวแล้ว');
       return true;
     },
     [permissions.canAcknowledge, staffProfile?.displayName, isCloudConnected, cloudGenerators.length, user, showToast]
@@ -1687,6 +1687,7 @@ export function useFuelSystem() {
       }
 
       setLocalSettings({ ...next, updatedByUid: 'local' });
+      showToast('success', 'บันทึกการตั้งค่ารอบตรวจเช็กและเกณฑ์แจ้งเตือนชั่วคราวแล้ว');
       return true;
     },
     [permissions.canEditSettings, isCloudConnected, user, showToast]
@@ -1894,7 +1895,7 @@ export function useFuelSystem() {
       setActionBusy(true);
       try {
         await deleteDoc(doc(db, 'roleInvites', inviteId));
-        showToast('info', 'ลบรายการกำหนดสิทธิ์ล่วงหน้าแล้ว');
+        showToast('success', 'ลบรายการกำหนดสิทธิ์ล่วงหน้าแล้ว');
         return true;
       } catch (error) {
         handleFirestoreError(error, OperationType.DELETE, `roleInvites/${inviteId}`);

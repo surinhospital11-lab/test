@@ -314,7 +314,7 @@ export function useFirePumpSystem({
       setLocalPumps((prev) =>
         [...prev, newPump].sort((a, b) => a.unitNumber - b.unitNumber)
       );
-      showToast('info', `เพิ่มเครื่อง ${newPump.code} ในโหมดตัวอย่างแล้ว`);
+      showToast('success', `เพิ่มเครื่อง ${newPump.code} ในโหมดตัวอย่างแล้ว`);
       return true;
     },
     [
@@ -403,7 +403,7 @@ export function useFirePumpSystem({
           .map((p) => (p.id === pumpId ? { ...p, ...cleanUpdates } : p))
           .sort((a, b) => a.unitNumber - b.unitNumber)
       );
-      showToast('info', `อัปเดตข้อมูล ${cleanUpdates.code} ชั่วคราวแล้ว`);
+      showToast('success', `อัปเดตข้อมูล ${cleanUpdates.code} ชั่วคราวแล้ว`);
       return true;
     },
     [
@@ -486,7 +486,7 @@ export function useFirePumpSystem({
           prev.filter((r) => r.pumpId !== pumpId)
         );
       }
-      showToast('info', `ลบ ${target.code} ออกจากทะเบียนชั่วคราวแล้ว`);
+      showToast('success', `ลบ ${target.code} ออกจากทะเบียนชั่วคราวแล้ว`);
       return true;
     },
     [
@@ -642,7 +642,7 @@ export function useFirePumpSystem({
             : p
         )
       );
-      showToast('info', `บันทึกผลตรวจ ${target.code} ในโหมดตัวอย่างแล้ว`);
+      showToast('success', `บันทึกผลตรวจ ${target.code} ในโหมดตัวอย่างแล้ว`);
       return true;
     },
     [
@@ -702,7 +702,7 @@ export function useFirePumpSystem({
             : r
         )
       );
-      showToast('info', 'บันทึกการรับทราบผลชั่วคราวแล้ว');
+      showToast('success', 'บันทึกการรับทราบผลชั่วคราวแล้ว');
       return true;
     },
     [
@@ -748,7 +748,7 @@ export function useFirePumpSystem({
       }
 
       setLocalInspections((prev) => prev.filter((r) => r.id !== inspectionId));
-      showToast('info', 'ลบรายการตรวจเช็ก Fire Pump ในโหมดตัวอย่างแล้ว');
+      showToast('success', 'ลบรายการตรวจเช็ก Fire Pump ในโหมดตัวอย่างแล้ว');
       return true;
     },
     [

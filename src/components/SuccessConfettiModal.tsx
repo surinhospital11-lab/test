@@ -101,10 +101,9 @@ export const SuccessConfettiModal: React.FC<SuccessConfettiModalProps> = ({
   useEffect(() => {
     if (!open) return;
 
-    const prefersReduced =
-      document.documentElement.classList.contains('reduce-motion') ||
-      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    if (prefersReduced) return;
+    const reduceMotionEnabled =
+      document.documentElement.classList.contains('reduce-motion');
+    if (reduceMotionEnabled) return;
 
     const canvas = canvasRef.current;
     if (!canvas) return;

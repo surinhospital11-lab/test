@@ -351,7 +351,7 @@ export function useExtinguisherSystem({
       }
 
       setLocalExtinguishers((prev) => [...prev, newItem].sort(compareByUnitAndCode));
-      showToast('info', `เพิ่มถังดับเพลิง ${newItem.code} ในโหมดตัวอย่างแล้ว`);
+      showToast('success', `เพิ่มถังดับเพลิง ${newItem.code} ในโหมดตัวอย่างแล้ว`);
       return true;
     },
     [permissions.canManageEquipment, extinguishers, staffDisplayName, user, isCloudConnected, showToast]
@@ -425,7 +425,7 @@ export function useExtinguisherSystem({
           .map((e) => (e.id === extinguisherId ? { ...e, ...cleanUpdates } : e))
           .sort(compareByUnitAndCode)
       );
-      showToast('info', `อัปเดตข้อมูล ${cleanUpdates.code} ชั่วคราวแล้ว`);
+      showToast('success', `อัปเดตข้อมูล ${cleanUpdates.code} ชั่วคราวแล้ว`);
       return true;
     },
     [permissions.canManageEquipment, extinguishers, isCloudConnected, user, cloudExtinguishers, showToast]
@@ -486,7 +486,7 @@ export function useExtinguisherSystem({
       if (deleteRelatedHistory) {
         setLocalInspections((prev) => prev.filter((r) => r.extinguisherId !== extinguisherId));
       }
-      showToast('info', `ลบถังดับเพลิง ${target.code} ออกจากทะเบียนชั่วคราวแล้ว`);
+      showToast('success', `ลบถังดับเพลิง ${target.code} ออกจากทะเบียนชั่วคราวแล้ว`);
       return true;
     },
     [permissions.canManageEquipment, extinguishers, isCloudConnected, user, cloudExtinguishers, showToast]
@@ -608,7 +608,7 @@ export function useExtinguisherSystem({
             : e
         )
       );
-      showToast('info', `บันทึกผลตรวจถังดับเพลิง ${target.code} ในโหมดตัวอย่างแล้ว`);
+      showToast('success', `บันทึกผลตรวจถังดับเพลิง ${target.code} ในโหมดตัวอย่างแล้ว`);
       return true;
     },
     [
@@ -664,7 +664,7 @@ export function useExtinguisherSystem({
             : r
         )
       );
-      showToast('info', 'บันทึกการรับทราบผลชั่วคราวแล้ว');
+      showToast('success', 'บันทึกการรับทราบผลชั่วคราวแล้ว');
       return true;
     },
     [permissions.canAcknowledge, staffDisplayName, isCloudConnected, cloudExtinguishers.length, user, showToast]
@@ -696,7 +696,7 @@ export function useExtinguisherSystem({
       }
 
       setLocalInspections((prev) => prev.filter((r) => r.id !== inspectionId));
-      showToast('info', 'ลบรายการตรวจเช็กถังดับเพลิงในโหมดตัวอย่างแล้ว');
+      showToast('success', 'ลบรายการตรวจเช็กถังดับเพลิงในโหมดตัวอย่างแล้ว');
       return true;
     },
     [permissions.canDeleteInspections, isCloudConnected, user, showToast]

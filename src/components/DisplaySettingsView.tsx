@@ -391,7 +391,7 @@ export const DisplaySettingsView: React.FC<DisplaySettingsViewProps> = ({
                 type="button"
                 onClick={() => {
                   onResetSettings();
-                  showToast('info', 'คืนค่าการแสดงผลเริ่มต้นแล้ว');
+                  showToast('success', 'คืนค่าการแสดงผลเริ่มต้นแล้ว');
                 }}
                 title="คืนค่าเริ่มต้น"
                 aria-label="คืนค่าเริ่มต้น"

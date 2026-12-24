@@ -227,7 +227,7 @@ export function useBuildingSystem({
       }
 
       setLocalBuildings((prev) => [...prev, record].sort(compareByUnitAndCode));
-      showToast('info', `เพิ่มอาคาร ${record.name} ในโหมดตัวอย่างแล้ว`);
+      showToast('success', `เพิ่มอาคาร ${record.name} ในโหมดตัวอย่างแล้ว`);
       return true;
     },
     [canManage, buildings, isCloudConnected, user, showToast]
@@ -286,7 +286,7 @@ export function useBuildingSystem({
           b.id === target.id ? { ...b, floors, floorDepartments } : b
         )
       );
-      showToast('info', successMessage);
+      showToast('success', successMessage);
       return true;
     },
     [canManage, isCloudConnected, user, cloudBuildings, showToast]
@@ -381,7 +381,7 @@ export function useBuildingSystem({
           .map((b) => (b.id === buildingId ? { ...b, ...updates } : b))
           .sort(compareByUnitAndCode)
       );
-      showToast('info', `อัปเดตข้อมูล ${updates.name} ชั่วคราวแล้ว`);
+      showToast('success', `อัปเดตข้อมูล ${updates.name} ชั่วคราวแล้ว`);
       return true;
     },
     [canManage, buildings, isCloudConnected, user, cloudBuildings, showToast]
@@ -420,7 +420,7 @@ export function useBuildingSystem({
       }
 
       setLocalBuildings((prev) => prev.filter((b) => b.id !== buildingId));
-      showToast('info', `ลบอาคาร ${target.name} ออกจากทะเบียนชั่วคราวแล้ว`);
+      showToast('success', `ลบอาคาร ${target.name} ออกจากทะเบียนชั่วคราวแล้ว`);
       return true;
     },
     [canManage, buildings, isCloudConnected, user, cloudBuildings, showToast]
