@@ -30,6 +30,7 @@ import {
   RefillLog,
   ThemeMode,
 } from '../types/generator';
+import { compareByUnitAndCode } from '../utils/naturalSort';
 
 interface ReportsAndSheetsViewProps {
   generators: Generator[];
@@ -82,8 +83,13 @@ export const ReportsAndSheetsView: React.FC<ReportsAndSheetsViewProps> = ({
 
   const isDark = theme === 'dark';
 
+  const sortedGenerators = useMemo(
+    () => [...generators].sort(compareByUnitAndCode),
+    [generators]
+  );
+
   const chartData = useMemo(() => {
-    return generators.map((g) => ({
+    return sortedGenerators.map((g) => ({
       shortName: `เครื่อง ${g.unitNumber}`,
       fullName: `${g.name} · ${g.brand} (${g.building})`,
       building: g.building,
@@ -93,7 +99,7 @@ export const ReportsAndSheetsView: React.FC<ReportsAndSheetsViewProps> = ({
       capacity: g.tankCapacityLiters,
       status: g.fuelStatus,
     }));
-  }, [generators]);
+  }, [sortedGenerators]);
 
   const getBarFill = (status: Generator['fuelStatus']) => {
     switch (status) {
@@ -134,7 +140,7 @@ export const ReportsAndSheetsView: React.FC<ReportsAndSheetsViewProps> = ({
       'วันและเวลาตรวจสอบ',
       'สถานะน้ำมัน',
     ];
-    const rows = generators.map((g) => [
+    const rows = sortedGenerators.map((g) => [
       g.name,
       g.building,
       g.brand,

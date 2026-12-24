@@ -19,6 +19,7 @@ import {
   MACHINE_STATUS_LABELS,
 } from '../data/surinGenerators';
 import { FuelStatus, Generator, HospitalSettings } from '../types/generator';
+import { compareByUnitAndCode, compareNaturalText } from '../utils/naturalSort';
 
 interface DashboardViewProps {
   generators: Generator[];
@@ -88,25 +89,27 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   const filteredGenerators = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
-    return generators.filter((g) => {
-      const matchesFilter =
-        filter === 'all'
-          ? true
-          : filter === 'attention'
-          ? ['urgent', 'refill', 'watch', 'invalid_data'].includes(g.fuelStatus)
-          : filter === 'sufficient'
-          ? g.fuelStatus === 'sufficient'
-          : g.fuelStatus === 'invalid_data';
+    return generators
+      .filter((g) => {
+        const matchesFilter =
+          filter === 'all'
+            ? true
+            : filter === 'attention'
+            ? ['urgent', 'refill', 'watch', 'invalid_data'].includes(g.fuelStatus)
+            : filter === 'sufficient'
+            ? g.fuelStatus === 'sufficient'
+            : g.fuelStatus === 'invalid_data';
 
-      if (!matchesFilter) return false;
-      if (!q) return true;
-      return (
-        g.name.toLowerCase().includes(q) ||
-        g.building.toLowerCase().includes(q) ||
-        g.powerRating.toLowerCase().includes(q) ||
-        (g.brand || '').toLowerCase().includes(q)
-      );
-    });
+        if (!matchesFilter) return false;
+        if (!q) return true;
+        return (
+          g.name.toLowerCase().includes(q) ||
+          g.building.toLowerCase().includes(q) ||
+          g.powerRating.toLowerCase().includes(q) ||
+          (g.brand || '').toLowerCase().includes(q)
+        );
+      })
+      .sort(compareByUnitAndCode);
   }, [generators, filter, searchTerm]);
 
   const boardColumns = useMemo(() => {
@@ -152,7 +155,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       existing.push(g);
       map.set(key, existing);
     }
-    return Array.from(map.entries()).sort((a, b) => b[1].length - a[1].length);
+    return Array.from(map.entries())
+      .map(
+        ([k, units]) =>
+          [k, [...units].sort(compareByUnitAndCode)] as [string, Generator[]]
+      )
+      .sort((a, b) => {
+        if (b[1].length !== a[1].length) return b[1].length - a[1].length;
+        return compareNaturalText(a[0], b[0]);
+      });
   }, [filteredGenerators, groupBy]);
 
   const renderStatusIcon = (status: FuelStatus) => {

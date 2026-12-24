@@ -46,6 +46,7 @@ import {
   sortInspectionsNewestFirst,
   WeekBucket,
 } from '../utils/weeklyHistory';
+import { compareByUnitAndCode } from '../utils/naturalSort';
 import { PhotoLightboxModal } from './PhotoLightboxModal';
 
 interface HistoryViewProps {
@@ -726,6 +727,10 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
   onAcknowledge,
   onStartNewInspection,
 }) => {
+  const sortedGenerators = useMemo(
+    () => [...generators].sort(compareByUnitAndCode),
+    [generators]
+  );
   const [activeTab, setActiveTab] = useState<HistoryTab>('weekly_matrix');
   const [supervisorInput, setSupervisorInput] = useState<string>(defaultSupervisorName);
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -903,8 +908,8 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
 
   // Per-unit weekly timeline buckets
   const activeUnitGenerator = useMemo(
-    () => generators.find((g) => g.id === unitTabGeneratorId) || generators[0],
-    [generators, unitTabGeneratorId]
+    () => sortedGenerators.find((g) => g.id === unitTabGeneratorId) || sortedGenerators[0],
+    [sortedGenerators, unitTabGeneratorId]
   );
 
   const unitWeeklyTimeline = useMemo(() => {
@@ -954,7 +959,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
       'ยี่ห้อ',
       ...visibleWeeks.map((w) => `สัปดาห์ที่ ${w.isoWeek} (${w.shortLabel})`),
     ];
-    const rows = generators.map((gen) => [
+    const rows = sortedGenerators.map((gen) => [
       gen.name,
       gen.building,
       gen.brand,
@@ -1249,7 +1254,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                 <thead>
                   <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/60">
                     <th className="sticky left-0 z-10 bg-slate-50 dark:bg-slate-800 py-3 px-4 font-semibold text-slate-700 dark:text-slate-200 min-w-[200px] border-r border-slate-200 dark:border-slate-700">
-                      เครื่องกำเนิดไฟฟ้า (1–10)
+                      เครื่องกำเนิดไฟฟ้า (1–{sortedGenerators.length})
                     </th>
                     {visibleWeeks.map((week) => (
                       <th
@@ -1272,7 +1277,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                  {generators.map((gen) => (
+                  {sortedGenerators.map((gen) => (
                     <tr
                       key={gen.id}
                       className="hover:bg-slate-50/50 dark:hover:bg-slate-800/30 transition-colors"
@@ -1505,7 +1510,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-              {generators.map((gen) => {
+              {sortedGenerators.map((gen) => {
                 const active = gen.id === activeUnitGenerator.id;
                 const totalForUnit = countByGenerator.get(gen.id) || 0;
                 const checkedThisWeek =
@@ -1723,8 +1728,8 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                 onChange={(e) => setGalleryGeneratorId(e.target.value)}
                 className="px-3 py-2 text-sm bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-lg focus:outline-none focus:bg-white dark:focus:bg-slate-900 focus:border-accent"
               >
-                <option value="all">ทุกเครื่องกำเนิดไฟฟ้า (1–10)</option>
-                {generators.map((g) => (
+                <option value="all">ทุกเครื่องกำเนิดไฟฟ้า (1–{sortedGenerators.length})</option>
+                {sortedGenerators.map((g) => (
                   <option key={g.id} value={g.id}>
                     {g.name} ({g.brand}) — {g.building}
                   </option>
@@ -1813,8 +1818,8 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
               onChange={(e) => setSelectedGeneratorId(e.target.value)}
               className="px-3 py-2 text-sm bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-lg focus:outline-none focus:bg-white dark:focus:bg-slate-900 focus:border-accent"
             >
-              <option value="all">ทุกเครื่องกำเนิดไฟฟ้า (1–10)</option>
-              {generators.map((g) => (
+              <option value="all">ทุกเครื่องกำเนิดไฟฟ้า (1–{sortedGenerators.length})</option>
+              {sortedGenerators.map((g) => (
                 <option key={g.id} value={g.id}>
                   {g.name} ({g.brand}) — {g.building}
                 </option>

@@ -42,12 +42,17 @@ import {
 } from '../data/surinGenerators';
 import { HISTORICAL_INSPECTIONS } from '../data/historicalInspections';
 import {
+  ALL_MODULES,
+  canUserAccessModule,
   emailToInviteId,
+  getEffectiveAllowedModules,
   getRolePermissions,
+  normalizeAllowedModules,
   normalizeAuthIdentifier,
 } from '../data/roles';
 import {
   AccountStatus,
+  AppModuleId,
   clampNumber,
   FIELD_LIMITS,
   Generator,
@@ -62,6 +67,8 @@ import {
   StaffProfile,
   StaffRole,
 } from '../types/generator';
+import { compareByUnitAndCode } from '../utils/naturalSort';
+import { normalizeExtinguisherZones } from '../utils/extinguisherZones';
 
 export interface NewInspectionPayload {
   generatorId: string;
@@ -121,6 +128,21 @@ export interface GeneratorSpecUpdate {
   notes: string;
 }
 
+export interface NewGeneratorPayload {
+  unitNumber: number;
+  name: string;
+  building: string;
+  powerRating: string;
+  brand: string;
+  tankCapacityLiters: number;
+  currentFuelLiters: number;
+  machineStatus: Generator['machineStatus'];
+  sufficientThreshold: number;
+  watchThreshold: number;
+  refillThreshold: number;
+  notes: string;
+}
+
 export function useFuelSystem() {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
@@ -144,16 +166,36 @@ export function useFuelSystem() {
   const [actionBusy, setActionBusy] = useState(false);
   const [signInBusy, setSignInBusy] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
-  const [toast, setToast] = useState<{ type: 'success' | 'error' | 'info'; message: string } | null>(null);
+  const [toast, setToast] = useState<{
+    id: number;
+    type: 'success' | 'error' | 'info';
+    message: string;
+  } | null>(null);
+  const toastSeqRef = useRef(0);
+  const toastTimerRef = useRef<number | null>(null);
   const [photoCache, setPhotoCache] = useState<Record<string, InspectionPhoto>>({});
   const photoCacheRef = useRef<Record<string, InspectionPhoto>>({});
 
   const pendingRegistrationRef = useRef<{ displayName: string; department: string } | null>(null);
 
+  const clearToast = useCallback(() => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+    setToast(null);
+  }, []);
+
   const showToast = useCallback((type: 'success' | 'error' | 'info', message: string) => {
-    setToast({ type, message });
-    window.setTimeout(() => {
-      setToast((prev) => (prev?.message === message ? null : prev));
+    toastSeqRef.current += 1;
+    const id = toastSeqRef.current;
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    setToast({ id, type, message });
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast((prev) => (prev?.id === id ? null : prev));
+      toastTimerRef.current = null;
     }, 4500);
   }, []);
 
@@ -201,6 +243,10 @@ export function useFuelSystem() {
 
           let assignedRole: StaffRole = isBootstrappedAdmin ? 'admin' : 'viewer';
           let assignedStatus: AccountStatus = isBootstrappedAdmin ? 'active' : 'suspended';
+          let assignedZones: string[] = [];
+          let assignedModules: AppModuleId[] | undefined = isBootstrappedAdmin
+            ? [...ALL_MODULES]
+            : [];
           let assignedName =
             pendingReg?.displayName ||
             user.displayName ||
@@ -221,6 +267,14 @@ export function useFuelSystem() {
                 if (canClaimRole) {
                   assignedRole = inv.role;
                   assignedStatus = 'active';
+                  if (Array.isArray(inv.assignedExtinguisherZones)) {
+                    assignedZones = inv.assignedExtinguisherZones;
+                  }
+                  if (Array.isArray(inv.allowedModules)) {
+                    assignedModules = normalizeAllowedModules(inv.allowedModules);
+                  } else {
+                    assignedModules = undefined;
+                  }
                 }
                 if (!pendingReg?.displayName && inv.displayName) assignedName = inv.displayName;
                 if (!pendingReg?.department && inv.department) assignedDept = inv.department;
@@ -230,7 +284,7 @@ export function useFuelSystem() {
             }
           }
 
-          const newProfile = {
+          const newProfile: Record<string, unknown> = {
             uid: user.uid,
             displayName: sanitizeText(assignedName, FIELD_LIMITS.inspectorName),
             email: sanitizeText((user.email || 'staff@surinhospital.go.th').toLowerCase(), 160),
@@ -238,9 +292,13 @@ export function useFuelSystem() {
             status: assignedStatus,
             department: sanitizeText(assignedDept, FIELD_LIMITS.department),
             hospitalId: HOSPITAL_ID,
+            assignedExtinguisherZones: assignedZones,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           };
+          if (assignedModules !== undefined) {
+            newProfile.allowedModules = assignedModules;
+          }
 
           await setDoc(staffRef, newProfile);
           if (!active) return;
@@ -287,9 +345,28 @@ export function useFuelSystem() {
   const permissions = useMemo(() => getRolePermissions(currentRole), [currentRole]);
   const isAdmin = permissions.canManageUsers;
 
-  // Live Firestore subscriptions strictly gated on authReady && user && staffReady && !isSuspended
+  const allowedModules = useMemo(
+    () => getEffectiveAllowedModules(currentRole, staffProfile?.allowedModules),
+    [currentRole, staffProfile?.allowedModules]
+  );
+
+  const canAccessGenerators = useMemo(
+    () => canUserAccessModule('generators', currentRole, staffProfile?.allowedModules),
+    [currentRole, staffProfile?.allowedModules]
+  );
+
+  // Live Firestore subscriptions strictly gated on authReady && user && staffReady && !isSuspended && canAccessGenerators
   useEffect(() => {
     if (!authReady || !user || !staffReady || isSuspended) return;
+    if (!canAccessGenerators) {
+      setCloudGenerators([]);
+      setCloudInspections([]);
+      setCloudRefills([]);
+      setCloudSettings(null);
+      setHasLoadedCloudGenerators(false);
+      setLoadingCloud(false);
+      return;
+    }
     setLoadingCloud(true);
 
     const genPath = 'generators';
@@ -310,7 +387,7 @@ export function useFuelSystem() {
               brand: raw.brand || fallback?.brand || 'ยังไม่ระบุยี่ห้อ',
             };
           })
-          .sort((a, b) => a.unitNumber - b.unitNumber);
+          .sort(compareByUnitAndCode);
         setCloudGenerators(rows);
         setHasLoadedCloudGenerators(true);
         setLoadingCloud(false);
@@ -398,7 +475,7 @@ export function useFuelSystem() {
       unsubRefills();
       unsubSettings();
     };
-  }, [authReady, user, staffReady, isSuspended]);
+  }, [authReady, user, staffReady, isSuspended, canAccessGenerators]);
 
   // Admin-only live subscriptions to staff directory & roleInvites
   useEffect(() => {
@@ -459,9 +536,9 @@ export function useFuelSystem() {
 
   const generators = useMemo(() => {
     if (isCloudConnected && cloudGenerators.length > 0) {
-      return cloudGenerators;
+      return [...cloudGenerators].sort(compareByUnitAndCode);
     }
-    return localGenerators;
+    return [...localGenerators].sort(compareByUnitAndCode);
   }, [isCloudConnected, cloudGenerators, localGenerators]);
 
   const inspections = useMemo(() => {
@@ -1358,6 +1435,180 @@ export function useFuelSystem() {
     [permissions.canEditSpecs, generators, isCloudConnected, cloudGenerators.length, user, staffProfile, showToast]
   );
 
+  const addGenerator = useCallback(
+    async (payload: NewGeneratorPayload) => {
+      if (!permissions.canManageEquipment) {
+        showToast('error', 'เฉพาะผู้ดูแลระบบ (Admin) เท่านั้นที่เพิ่มเครื่องกำเนิดไฟฟ้าได้');
+        return false;
+      }
+
+      const safeUnit = Math.round(clampNumber(payload.unitNumber, 1, 100));
+      const safeCap = clampNumber(payload.tankCapacityLiters, 1, 100000);
+      const safeFuel = clampNumber(payload.currentFuelLiters, 0, 100000);
+      const safeSufficient = clampNumber(payload.sufficientThreshold || 75, 10, 100);
+      const safeWatch = clampNumber(payload.watchThreshold || 50, 5, safeSufficient - 1);
+      const safeRefill = clampNumber(payload.refillThreshold || 25, 1, safeWatch - 1);
+      const calc = calculateFuelMetrics(safeCap, safeFuel, {
+        sufficient: safeSufficient,
+        watch: safeWatch,
+        refill: safeRefill,
+      });
+
+      const baseId = `gen-${String(safeUnit).padStart(2, '0')}`;
+      const idExists = generators.some((g) => g.id === baseId);
+      const id = idExists
+        ? `${baseId}-${Math.random().toString(36).slice(2, 6)}`
+        : baseId;
+
+      const cleanName = sanitizeText(
+        payload.name || `เครื่องที่ ${safeUnit}`,
+        FIELD_LIMITS.name
+      );
+      const cleanBuilding = sanitizeText(payload.building, FIELD_LIMITS.building);
+      if (!cleanBuilding) {
+        showToast('error', 'กรุณาระบุชื่ออาคารหรือสถานที่ติดตั้ง');
+        return false;
+      }
+
+      const inspectorLabel = sanitizeText(
+        staffProfile?.displayName || user?.displayName || 'ผู้ดูแลระบบ',
+        FIELD_LIMITS.inspectorName
+      );
+
+      const newGen: Generator = {
+        id,
+        hospitalId: HOSPITAL_ID,
+        unitNumber: safeUnit,
+        name: cleanName,
+        building: cleanBuilding,
+        powerRating: sanitizeText(payload.powerRating || 'ไม่ระบุ kVA', FIELD_LIMITS.powerRating),
+        brand: sanitizeText(payload.brand || 'ยังไม่ระบุยี่ห้อ', FIELD_LIMITS.brand),
+        tankCapacityLiters: safeCap,
+        currentFuelLiters: safeFuel,
+        fuelPercent: calc.percent,
+        fuelStatus: calc.status,
+        machineStatus: payload.machineStatus,
+        lastCheckedAt: safeFuel > 0 ? formatThaiDateTimeNow().display : '-',
+        lastInspectorName: inspectorLabel,
+        sufficientThreshold: safeSufficient,
+        watchThreshold: safeWatch,
+        refillThreshold: safeRefill,
+        notes: sanitizeText(payload.notes, FIELD_LIMITS.notes),
+        updatedByUid: user?.uid || 'local-preview',
+      };
+
+      if (isCloudConnected && user) {
+        setActionBusy(true);
+        try {
+          await setDoc(doc(db, 'generators', id), {
+            ...newGen,
+            updatedByUid: user.uid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+          showToast('success', `เพิ่ม ${newGen.name} (${newGen.building}) ลงทะเบียนเรียบร้อยแล้ว`);
+          return true;
+        } catch (error) {
+          handleFirestoreError(error, OperationType.CREATE, `generators/${id}`);
+          return false;
+        } finally {
+          setActionBusy(false);
+        }
+      }
+
+      setLocalGenerators((prev) =>
+        [...prev, newGen].sort(compareByUnitAndCode)
+      );
+      showToast('info', `เพิ่ม ${newGen.name} ในโหมดตัวอย่างแล้ว`);
+      return true;
+    },
+    [permissions.canManageEquipment, generators, staffProfile?.displayName, user, isCloudConnected, showToast]
+  );
+
+  const deleteGenerator = useCallback(
+    async (generatorId: string, deleteRelatedHistory = false) => {
+      if (!permissions.canManageEquipment) {
+        showToast('error', 'เฉพาะผู้ดูแลระบบ (Admin) เท่านั้นที่ลบเครื่องกำเนิดไฟฟ้าได้');
+        return false;
+      }
+
+      const targetGen = generators.find((g) => g.id === generatorId);
+      if (!targetGen) return false;
+
+      if (isCloudConnected && user && cloudGenerators.some((g) => g.id === generatorId)) {
+        setActionBusy(true);
+        try {
+          if (deleteRelatedHistory) {
+            const ops: Array<{ col: 'inspections' | 'inspectionPhotos' | 'refillLogs'; id: string }> = [];
+            const inspSnap = await getDocs(
+              query(
+                collection(db, 'inspections'),
+                where('hospitalId', '==', HOSPITAL_ID),
+                limit(500)
+              )
+            );
+            for (const d of inspSnap.docs) {
+              const data = d.data() as InspectionRecord;
+              if (data.generatorId !== generatorId) continue;
+              if (Array.isArray(data.photoIds)) {
+                for (const pid of data.photoIds) {
+                  if (pid) ops.push({ col: 'inspectionPhotos', id: pid });
+                }
+              }
+              ops.push({ col: 'inspections', id: d.id });
+            }
+
+            const refillSnap = await getDocs(
+              query(
+                collection(db, 'refillLogs'),
+                where('hospitalId', '==', HOSPITAL_ID),
+                limit(200)
+              )
+            );
+            for (const d of refillSnap.docs) {
+              const data = d.data() as RefillLog;
+              if (data.generatorId === generatorId) {
+                ops.push({ col: 'refillLogs', id: d.id });
+              }
+            }
+
+            const CHUNK = 150;
+            for (let i = 0; i < ops.length; i += CHUNK) {
+              const batch = writeBatch(db);
+              for (const op of ops.slice(i, i + CHUNK)) {
+                batch.delete(doc(db, op.col, op.id));
+              }
+              await batch.commit();
+            }
+          }
+
+          await deleteDoc(doc(db, 'generators', generatorId));
+          showToast(
+            'success',
+            deleteRelatedHistory
+              ? `ลบ ${targetGen.name} และประวัติที่เกี่ยวข้องทั้งหมดเรียบร้อยแล้ว`
+              : `ลบ ${targetGen.name} ออกจากทะเบียนเรียบร้อยแล้ว`
+          );
+          return true;
+        } catch (error) {
+          handleFirestoreError(error, OperationType.DELETE, `generators/${generatorId}`);
+          return false;
+        } finally {
+          setActionBusy(false);
+        }
+      }
+
+      setLocalGenerators((prev) => prev.filter((g) => g.id !== generatorId));
+      if (deleteRelatedHistory) {
+        setLocalInspections((prev) => prev.filter((r) => r.generatorId !== generatorId));
+        setLocalRefills((prev) => prev.filter((r) => r.generatorId !== generatorId));
+      }
+      showToast('info', `ลบ ${targetGen.name} ออกจากทะเบียนชั่วคราวแล้ว`);
+      return true;
+    },
+    [permissions.canManageEquipment, generators, isCloudConnected, user, cloudGenerators, showToast]
+  );
+
   const acknowledgeInspection = useCallback(
     async (inspectionId: string, supervisorName: string) => {
       if (!permissions.canAcknowledge) {
@@ -1468,7 +1719,9 @@ export function useFuelSystem() {
       role: StaffRole,
       status: AccountStatus,
       displayName: string,
-      department: string
+      department: string,
+      assignedExtinguisherZones?: string[],
+      nextAllowedModules?: AppModuleId[]
     ) => {
       if (!user || !isAdmin) {
         showToast('error', 'เฉพาะผู้ดูแลระบบ (Admin) เท่านั้นที่ปรับเปลี่ยนสิทธิ์ผู้ใช้งานได้');
@@ -1480,17 +1733,83 @@ export function useFuelSystem() {
       }
       setActionBusy(true);
       try {
-        await updateDoc(doc(db, 'staff', targetUid), {
+        const updatePayload: Record<string, unknown> = {
           displayName: sanitizeText(displayName, FIELD_LIMITS.inspectorName),
           department: sanitizeText(department, FIELD_LIMITS.department),
           role,
           status,
           updatedAt: serverTimestamp(),
-        });
+        };
+        if (assignedExtinguisherZones !== undefined) {
+          updatePayload.assignedExtinguisherZones = normalizeExtinguisherZones(
+            assignedExtinguisherZones
+          );
+        }
+        if (role === 'admin') {
+          updatePayload.allowedModules = [...ALL_MODULES];
+        } else if (nextAllowedModules !== undefined) {
+          updatePayload.allowedModules = normalizeAllowedModules(nextAllowedModules);
+        }
+        await updateDoc(doc(db, 'staff', targetUid), updatePayload);
         showToast('success', 'อัปเดตสิทธิ์และสถานะบัญชีผู้ใช้งานเรียบร้อยแล้ว');
         return true;
       } catch (error) {
         handleFirestoreError(error, OperationType.UPDATE, `staff/${targetUid}`);
+        return false;
+      } finally {
+        setActionBusy(false);
+      }
+    },
+    [user, isAdmin, showToast]
+  );
+
+  const updateStaffExtinguisherZones = useCallback(
+    async (targetUid: string, zones: string[]) => {
+      if (!user || !isAdmin) {
+        showToast('error', 'เฉพาะผู้ดูแลระบบ (Admin) เท่านั้นที่กำหนดพื้นที่รับผิดชอบได้');
+        return false;
+      }
+      setActionBusy(true);
+      try {
+        const cleanZones = normalizeExtinguisherZones(zones);
+        await updateDoc(doc(db, 'staff', targetUid), {
+          assignedExtinguisherZones: cleanZones,
+          updatedAt: serverTimestamp(),
+        });
+        showToast('success', 'บันทึกขอบเขตอาคารและชั้นตรวจถังดับเพลิงเรียบร้อยแล้ว');
+        return true;
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, `staff/${targetUid}`);
+        return false;
+      } finally {
+        setActionBusy(false);
+      }
+    },
+    [user, isAdmin, showToast]
+  );
+
+  const updateStaffAllowedModules = useCallback(
+    async (targetUid: string, modules: AppModuleId[]) => {
+      if (!user || !isAdmin) {
+        showToast('error', 'เฉพาะผู้ดูแลระบบ (Admin) เท่านั้นที่กำหนดสิทธิ์เข้าถึงโมดูลได้');
+        return false;
+      }
+      if (targetUid === user.uid) {
+        showToast('error', 'ไม่สามารถจำกัดการเข้าถึงโมดูลของบัญชีผู้ดูแลระบบตนเองได้');
+        return false;
+      }
+      setActionBusy(true);
+      try {
+        const cleanModules = normalizeAllowedModules(modules);
+        await updateDoc(doc(db, 'staff', targetUid), {
+          allowedModules: cleanModules,
+          updatedAt: serverTimestamp(),
+        });
+        showToast('success', 'บันทึกสิทธิ์การเข้าถึงโมดูลเรียบร้อยแล้ว');
+        return true;
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, `staff/${targetUid}`);
+        return false;
       } finally {
         setActionBusy(false);
       }
@@ -1499,7 +1818,14 @@ export function useFuelSystem() {
   );
 
   const upsertRoleInvite = useCallback(
-    async (emailOrUsername: string, displayName: string, role: StaffRole, department: string) => {
+    async (
+      emailOrUsername: string,
+      displayName: string,
+      role: StaffRole,
+      department: string,
+      assignedExtinguisherZones: string[] = [],
+      nextAllowedModules?: AppModuleId[]
+    ) => {
       if (!user || !isAdmin) {
         showToast('error', 'เฉพาะผู้ดูแลระบบ (Admin) เท่านั้นที่กำหนดสิทธิ์ล่วงหน้าได้');
         return false;
@@ -1515,6 +1841,13 @@ export function useFuelSystem() {
         showToast('error', 'รูปแบบอีเมลหรือชื่อผู้ใช้ไม่ถูกต้อง');
         return false;
       }
+      const cleanZones = normalizeExtinguisherZones(assignedExtinguisherZones);
+      const cleanModules =
+        role === 'admin'
+          ? [...ALL_MODULES]
+          : nextAllowedModules !== undefined
+          ? normalizeAllowedModules(nextAllowedModules)
+          : [...ALL_MODULES];
       setActionBusy(true);
       try {
         const ref = doc(db, 'roleInvites', inviteId);
@@ -1524,6 +1857,8 @@ export function useFuelSystem() {
             displayName: sanitizeText(displayName, FIELD_LIMITS.inspectorName),
             role,
             department: sanitizeText(department, FIELD_LIMITS.department),
+            assignedExtinguisherZones: cleanZones,
+            allowedModules: cleanModules,
             updatedAt: serverTimestamp(),
           });
         } else {
@@ -1534,6 +1869,8 @@ export function useFuelSystem() {
             displayName: sanitizeText(displayName, FIELD_LIMITS.inspectorName),
             role,
             department: sanitizeText(department, FIELD_LIMITS.department),
+            assignedExtinguisherZones: cleanZones,
+            allowedModules: cleanModules,
             createdByUid: user.uid,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
@@ -1543,6 +1880,7 @@ export function useFuelSystem() {
         return true;
       } catch (error) {
         handleFirestoreError(error, OperationType.WRITE, `roleInvites/${inviteId}`);
+        return false;
       } finally {
         setActionBusy(false);
       }
@@ -1574,6 +1912,8 @@ export function useFuelSystem() {
     staffReady,
     currentRole,
     permissions,
+    allowedModules,
+    canAccessGenerators,
     isAdmin,
     isSuspended,
     isCloudConnected,
@@ -1608,11 +1948,17 @@ export function useFuelSystem() {
     loadInspectionPhotos,
     recordRefill,
     updateGeneratorSpec,
+    addGenerator,
+    deleteGenerator,
     acknowledgeInspection,
     saveHospitalSettings,
     updateOwnProfile,
     updateStaffRoleAndStatus,
+    updateStaffExtinguisherZones,
+    updateStaffAllowedModules,
     upsertRoleInvite,
     deleteRoleInvite,
+    showToast,
+    clearToast,
   };
 }

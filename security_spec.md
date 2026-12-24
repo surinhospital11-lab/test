@@ -4,11 +4,12 @@
 1. **Default Deny**: Any unmatched path is denied (`allow read, write: if false`).
 2. **Verified Identity**: All authenticated writes require `request.auth != null && request.auth.token.email_verified == true`.
 3. **PII Isolation**: `/staff/{userId}` contains staff email and role; `get` is strictly restricted to `userId == request.auth.uid || isAdmin()`. Self-registration can ONLY assign `role == 'inspector'` (never `'admin'` or `'supervisor'`).
-4. **Relational Integrity**: Every `/inspections/{inspectionId}` and `/refillLogs/{refillId}` creation MUST verify `exists(/databases/$(database)/documents/generators/$(incoming().generatorId))` so orphaned records cannot be created.
-5. **Identity Integrity**: On `/inspections` create, `incoming().inspectorUid == request.auth.uid`. On `/refillLogs` create, `incoming().recordedByUid == request.auth.uid`.
+4. **Relational Integrity**: Every `/inspections/{inspectionId}` and `/refillLogs/{refillId}` creation MUST verify `exists(/databases/$(database)/documents/generators/$(incoming().generatorId))`, every `/extinguisherInspections/{inspectionId}` creation MUST verify `exists(/databases/$(database)/documents/extinguishers/$(incoming().extinguisherId))`, and every `/firePumpInspections/{inspectionId}` creation MUST verify `exists(/databases/$(database)/documents/firePumps/$(incoming().pumpId))` so orphaned records cannot be created.
+5. **Identity Integrity**: On `/inspections`, `/extinguisherInspections`, `/firePumpInspections`, and `/electricalShiftReports` create, `incoming().inspectorUid` / `incoming().technicianUid == request.auth.uid`. On `/refillLogs` create, `incoming().recordedByUid == request.auth.uid`.
 6. **Temporal Integrity**: `createdAt == request.time` on create; `updatedAt == request.time` on update; `createdAt` and owner UID fields are immutable.
-7. **Terminal State Locking**: Once an inspection record has `acknowledgedStatus == 'acknowledged'`, non-admin staff cannot modify it.
+7. **Terminal State Locking**: Once an inspection or shift report record (`/inspections`, `/extinguisherInspections`, `/firePumpInspections`, or `/electricalShiftReports`) has `acknowledgedStatus == 'acknowledged'`, non-admin staff cannot modify it.
 8. **Secure List Queries**: Every `allow list` explicitly evaluates `resource.data.hospitalId == 'surin-hospital'` combined with verified staff/admin checks.
+9. **Equipment & Roster Control**: Creating and deleting equipment (`/generators`, `/extinguishers`, and `/firePumps`) is strictly restricted to `isAdmin()`. Managing `/electricalShifts` is restricted to `isSupervisorOrAdmin()`.
 
 ## 2. The "Dirty Dozen" Adversarial Payloads (Must Return PERMISSION_DENIED)
 1. **Unauthenticated read** of `/generators/gen-01` -> DENIED.

@@ -30,6 +30,12 @@ export type HospitalSchedule = 'daily' | 'weekly' | 'daily_with_weekly_summary';
 
 export type ThemeMode = 'light' | 'dark' | 'emerald';
 
+export type AppModuleId =
+  | 'generators'
+  | 'extinguishers'
+  | 'electrical'
+  | 'firepumps';
+
 export interface StaffProfile {
   uid: string;
   displayName: string;
@@ -38,6 +44,8 @@ export interface StaffProfile {
   status?: AccountStatus;
   department: string;
   hospitalId: string;
+  allowedModules?: AppModuleId[];
+  assignedExtinguisherZones?: string[];
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -49,6 +57,8 @@ export interface RoleInvite {
   displayName: string;
   role: StaffRole;
   department: string;
+  allowedModules?: AppModuleId[];
+  assignedExtinguisherZones?: string[];
   createdByUid: string;
   createdAt?: unknown;
   updatedAt?: unknown;

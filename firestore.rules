@@ -96,10 +96,59 @@ service cloud.firestore {
       return status in ['ready', 'not_ready', 'maintenance'];
     }
 
+    function isValidZoneList(zones) {
+      return zones is list && zones.size() <= 50;
+    }
+
+    function canMatchExtinguisherZone(zones, extData) {
+      return ('floor' in extData && extData.floor is string && extData.floor.size() > 0)
+        ? zones.hasAny(['*:::*', extData.building + ':::*', extData.building + ':::' + extData.floor])
+        : zones.hasAny(['*:::*', extData.building + ':::*']);
+    }
+
+    function canInspectExtinguisherDoc(extId) {
+      return isSupervisorOrAdmin() || (
+        isInspectorOrAbove()
+        && exists(/databases/$(database)/documents/extinguishers/$(extId))
+        && ('assignedExtinguisherZones' in staffData())
+        && staffData().assignedExtinguisherZones is list
+        && canMatchExtinguisherZone(
+             staffData().assignedExtinguisherZones,
+             get(/databases/$(database)/documents/extinguishers/$(extId)).data
+           )
+      );
+    }
+
+    function matchesInviteZones(inviteData, profileData) {
+      return ('assignedExtinguisherZones' in inviteData)
+        ? (('assignedExtinguisherZones' in profileData) && profileData.assignedExtinguisherZones == inviteData.assignedExtinguisherZones)
+        : (!('assignedExtinguisherZones' in profileData) || profileData.assignedExtinguisherZones.size() == 0);
+    }
+
+    function isValidModuleList(modules) {
+      return modules is list
+        && modules.size() <= 4
+        && modules.hasOnly(['generators', 'extinguishers', 'electrical', 'firepumps']);
+    }
+
+    function canAccessModule(moduleName) {
+      return isAdmin() || (
+        isActiveMember()
+        && (!('allowedModules' in staffData())
+          || (staffData().allowedModules is list && moduleName in staffData().allowedModules))
+      );
+    }
+
+    function matchesInviteModules(inviteData, profileData) {
+      return ('allowedModules' in inviteData)
+        ? (('allowedModules' in profileData) && profileData.allowedModules == inviteData.allowedModules)
+        : (!('allowedModules' in profileData) || isValidModuleList(profileData.allowedModules));
+    }
+
     // Validation Blueprint: StaffProfile
     function isValidStaffProfile(data) {
       return data.keys().hasAll(['uid', 'displayName', 'email', 'role', 'department', 'hospitalId', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'displayName', 'email', 'role', 'status', 'department', 'hospitalId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'role', 'status', 'department', 'hospitalId', 'assignedExtinguisherZones', 'allowedModules', 'createdAt', 'updatedAt'])
         && isValidId(data.uid)
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
@@ -107,6 +156,8 @@ service cloud.firestore {
         && (!('status' in data) || data.status in ['active', 'suspended'])
         && data.department is string && data.department.size() >= 1 && data.department.size() <= 160
         && data.hospitalId == 'surin-hospital'
+        && (!('assignedExtinguisherZones' in data) || isValidZoneList(data.assignedExtinguisherZones))
+        && (!('allowedModules' in data) || isValidModuleList(data.allowedModules))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -114,13 +165,15 @@ service cloud.firestore {
     // Validation Blueprint: RoleInvite
     function isValidRoleInvite(data) {
       return data.keys().hasAll(['id', 'hospitalId', 'email', 'displayName', 'role', 'department', 'createdByUid', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'hospitalId', 'email', 'displayName', 'role', 'department', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'hospitalId', 'email', 'displayName', 'role', 'department', 'assignedExtinguisherZones', 'allowedModules', 'createdByUid', 'createdAt', 'updatedAt'])
         && isValidId(data.id)
         && data.hospitalId == 'surin-hospital'
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
         && isValidRole(data.role)
         && data.department is string && data.department.size() >= 1 && data.department.size() <= 160
+        && (!('assignedExtinguisherZones' in data) || isValidZoneList(data.assignedExtinguisherZones))
+        && (!('allowedModules' in data) || isValidModuleList(data.allowedModules))
         && isValidId(data.createdByUid)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -330,6 +383,278 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    // Validation Blueprint: Extinguisher
+    function isValidExtinguisher(data) {
+      return data.keys().hasAll([
+          'id', 'hospitalId', 'unitNumber', 'code', 'building', 'floorZone',
+          'extinguisherType', 'capacityLabel', 'brand', 'serialNumber',
+          'expiryDate', 'status', 'lastCheckedAt', 'lastInspectorName',
+          'lastResult', 'notes', 'updatedByUid', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'hospitalId', 'unitNumber', 'code', 'building', 'floor', 'department', 'floorZone',
+          'extinguisherType', 'capacityLabel', 'brand', 'serialNumber',
+          'expiryDate', 'status', 'lastCheckedAt', 'lastInspectorName',
+          'lastResult', 'notes', 'updatedByUid', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id) && data.id.size() <= 64
+        && data.hospitalId == 'surin-hospital'
+        && data.unitNumber is number && data.unitNumber >= 1 && data.unitNumber <= 10000
+        && data.code is string && data.code.size() >= 1 && data.code.size() <= 40
+        && data.building is string && data.building.size() >= 1 && data.building.size() <= 160
+        && (!('floor' in data) || (data.floor is string && data.floor.size() <= 40))
+        && (!('department' in data) || (data.department is string && data.department.size() <= 120))
+        && data.floorZone is string && data.floorZone.size() <= 120
+        && data.extinguisherType in ['dry_chemical', 'co2', 'foam', 'clean_agent', 'water']
+        && data.capacityLabel is string && data.capacityLabel.size() >= 1 && data.capacityLabel.size() <= 40
+        && data.brand is string && data.brand.size() <= 80
+        && data.serialNumber is string && data.serialNumber.size() <= 80
+        && data.expiryDate is string && data.expiryDate.size() <= 20
+        && (data.expiryDate == '' || data.expiryDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))
+        && data.status in ['ready', 'needs_attention', 'expired', 'maintenance']
+        && data.lastCheckedAt is string && data.lastCheckedAt.size() <= 64
+        && data.lastInspectorName is string && data.lastInspectorName.size() <= 120
+        && data.lastResult in ['normal', 'abnormal', 'pending']
+        && data.notes is string && data.notes.size() <= 500
+        && isValidId(data.updatedByUid) && data.updatedByUid == request.auth.uid
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: ExtinguisherInspectionRecord
+    function isValidExtinguisherInspection(data) {
+      return data.keys().hasAll([
+          'id', 'hospitalId', 'extinguisherId', 'extinguisherCode', 'building', 'floorZone',
+          'extinguisherType', 'capacityLabel', 'inspectorName', 'inspectorUid',
+          'inspectionDate', 'inspectionTime', 'pressureGaugeCheck', 'safetyPinSealCheck',
+          'hoseNozzleCheck', 'cylinderBodyCheck', 'mountAndSignCheck', 'accessibilityCheck',
+          'extinguisherStatus', 'overallResult', 'issueDetails', 'correctiveAction',
+          'acknowledgedBy', 'acknowledgedStatus', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'hospitalId', 'extinguisherId', 'extinguisherCode', 'building', 'floor', 'department', 'floorZone',
+          'extinguisherType', 'capacityLabel', 'inspectorName', 'inspectorUid',
+          'inspectionDate', 'inspectionTime', 'pressureGaugeCheck', 'safetyPinSealCheck',
+          'hoseNozzleCheck', 'cylinderBodyCheck', 'mountAndSignCheck', 'accessibilityCheck',
+          'extinguisherStatus', 'overallResult', 'issueDetails', 'correctiveAction',
+          'acknowledgedBy', 'acknowledgedStatus', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.hospitalId == 'surin-hospital'
+        && isValidId(data.extinguisherId) && data.extinguisherId.size() <= 64
+        && data.extinguisherCode is string && data.extinguisherCode.size() >= 1 && data.extinguisherCode.size() <= 40
+        && data.building is string && data.building.size() >= 1 && data.building.size() <= 160
+        && (!('floor' in data) || (data.floor is string && data.floor.size() <= 40))
+        && (!('department' in data) || (data.department is string && data.department.size() <= 120))
+        && data.floorZone is string && data.floorZone.size() <= 120
+        && data.extinguisherType in ['dry_chemical', 'co2', 'foam', 'clean_agent', 'water']
+        && data.capacityLabel is string && data.capacityLabel.size() >= 1 && data.capacityLabel.size() <= 40
+        && data.inspectorName is string && data.inspectorName.size() >= 1 && data.inspectorName.size() <= 120
+        && isValidId(data.inspectorUid)
+        && data.inspectionDate is string && data.inspectionDate.size() <= 20 && data.inspectionDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.inspectionTime is string && data.inspectionTime.size() <= 10 && data.inspectionTime.matches('^[0-9]{2}:[0-9]{2}$')
+        && data.pressureGaugeCheck in ['normal', 'abnormal']
+        && data.safetyPinSealCheck in ['normal', 'abnormal']
+        && data.hoseNozzleCheck in ['normal', 'abnormal']
+        && data.cylinderBodyCheck in ['normal', 'abnormal']
+        && data.mountAndSignCheck in ['normal', 'abnormal']
+        && data.accessibilityCheck in ['normal', 'abnormal']
+        && data.extinguisherStatus in ['ready', 'needs_attention', 'expired', 'maintenance']
+        && data.overallResult in ['normal', 'abnormal']
+        && data.issueDetails is string && data.issueDetails.size() <= 1000
+        && data.correctiveAction is string && data.correctiveAction.size() <= 1000
+        && data.acknowledgedBy is string && data.acknowledgedBy.size() <= 120
+        && data.acknowledgedStatus in ['pending', 'acknowledged']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: ElectricalShiftEntry
+    function isValidElectricalShift(data) {
+      return data.keys().hasAll([
+          'id', 'hospitalId', 'shiftDate', 'shiftType', 'technicianName',
+          'technicianPhone', 'zoneResponsibility', 'notes', 'updatedByUid',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'hospitalId', 'shiftDate', 'shiftType', 'technicianName',
+          'technicianPhone', 'utilityTechName', 'utilityTechPhone',
+          'zoneResponsibility', 'notes', 'updatedByUid', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.hospitalId == 'surin-hospital'
+        && data.shiftDate is string && data.shiftDate.size() <= 20 && data.shiftDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.shiftType in ['morning', 'afternoon', 'night']
+        && data.technicianName is string && data.technicianName.size() >= 1 && data.technicianName.size() <= 120
+        && data.technicianPhone is string && data.technicianPhone.size() <= 40
+        && (!('utilityTechName' in data) || (data.utilityTechName is string && data.utilityTechName.size() <= 120))
+        && (!('utilityTechPhone' in data) || (data.utilityTechPhone is string && data.utilityTechPhone.size() <= 40))
+        && data.zoneResponsibility is string && data.zoneResponsibility.size() <= 160
+        && data.notes is string && data.notes.size() <= 500
+        && isValidId(data.updatedByUid) && data.updatedByUid == request.auth.uid
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: ElectricalShiftReport
+    function isValidElectricalShiftReport(data) {
+      return data.keys().hasAll([
+          'id', 'hospitalId', 'reportDate', 'reportTime', 'shiftType',
+          'technicianName', 'technicianUid', 'contactInfo', 'mainPowerCheck',
+          'backupPowerCheck', 'lightingCheck', 'voltageReading', 'workSummary',
+          'handoverNote', 'nextShiftReceiver', 'shiftStatus',
+          'acknowledgedBy', 'acknowledgedStatus', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'hospitalId', 'reportDate', 'reportTime', 'shiftType',
+          'technicianName', 'technicianUid', 'contactInfo',
+          'utilityTechName', 'utilityTechPhone',
+          'mainPowerCheck', 'backupPowerCheck', 'lightingCheck', 'utilitySystemCheck',
+          'voltageReading', 'workSummary', 'handoverNote', 'nextShiftReceiver',
+          'shiftStatus', 'acknowledgedBy', 'acknowledgedStatus', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.hospitalId == 'surin-hospital'
+        && data.reportDate is string && data.reportDate.size() <= 20 && data.reportDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.reportTime is string && data.reportTime.size() <= 10 && data.reportTime.matches('^[0-9]{2}:[0-9]{2}$')
+        && data.shiftType in ['morning', 'afternoon', 'night']
+        && data.technicianName is string && data.technicianName.size() >= 1 && data.technicianName.size() <= 120
+        && isValidId(data.technicianUid)
+        && data.contactInfo is string && data.contactInfo.size() <= 60
+        && (!('utilityTechName' in data) || (data.utilityTechName is string && data.utilityTechName.size() <= 120))
+        && (!('utilityTechPhone' in data) || (data.utilityTechPhone is string && data.utilityTechPhone.size() <= 60))
+        && data.mainPowerCheck in ['normal', 'abnormal']
+        && data.backupPowerCheck in ['normal', 'abnormal']
+        && data.lightingCheck in ['normal', 'abnormal']
+        && (!('utilitySystemCheck' in data) || data.utilitySystemCheck in ['normal', 'abnormal'])
+        && data.voltageReading is string && data.voltageReading.size() <= 40
+        && data.workSummary is string && data.workSummary.size() >= 1 && data.workSummary.size() <= 1000
+        && data.handoverNote is string && data.handoverNote.size() <= 1000
+        && data.nextShiftReceiver is string && data.nextShiftReceiver.size() <= 120
+        && data.shiftStatus in ['normal', 'handover', 'urgent']
+        && data.acknowledgedBy is string && data.acknowledgedBy.size() <= 120
+        && data.acknowledgedStatus in ['pending', 'acknowledged']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: FirePump
+    function isValidFirePump(data) {
+      return data.keys().hasAll([
+          'id', 'hospitalId', 'unitNumber', 'code', 'name', 'pumpType',
+          'building', 'flowCapacity', 'brand', 'serialNumber', 'status',
+          'lastCheckedAt', 'lastInspectorName', 'lastResult', 'notes',
+          'updatedByUid', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'hospitalId', 'unitNumber', 'code', 'name', 'pumpType',
+          'building', 'flowCapacity', 'brand', 'serialNumber', 'status',
+          'lastCheckedAt', 'lastInspectorName', 'lastResult', 'notes',
+          'updatedByUid', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id) && data.id.size() <= 64
+        && data.hospitalId == 'surin-hospital'
+        && data.unitNumber is number && data.unitNumber >= 1 && data.unitNumber <= 1000
+        && data.code is string && data.code.size() >= 1 && data.code.size() <= 40
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.pumpType in ['electric', 'diesel', 'jockey']
+        && data.building is string && data.building.size() >= 1 && data.building.size() <= 160
+        && data.flowCapacity is string && data.flowCapacity.size() <= 60
+        && data.brand is string && data.brand.size() <= 80
+        && data.serialNumber is string && data.serialNumber.size() <= 80
+        && data.status in ['ready', 'needs_attention', 'maintenance', 'offline']
+        && data.lastCheckedAt is string && data.lastCheckedAt.size() <= 64
+        && data.lastInspectorName is string && data.lastInspectorName.size() <= 120
+        && data.lastResult in ['normal', 'abnormal', 'pending']
+        && data.notes is string && data.notes.size() <= 500
+        && isValidId(data.updatedByUid) && data.updatedByUid == request.auth.uid
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: FirePumpInspectionRecord
+    function isValidFirePumpInspection(data) {
+      return data.keys().hasAll([
+          'id', 'hospitalId', 'pumpId', 'pumpCode', 'pumpName', 'pumpType',
+          'building', 'inspectorName', 'inspectorUid', 'inspectionDate',
+          'inspectionTime', 'inspectionFrequency', 'testRunType',
+          'controllerAutoCheck', 'suctionDischargeValvesCheck',
+          'pressureGaugeReliefCheck', 'packingLeakSealCheck',
+          'dieselFuelBatteryCheck', 'pumpHouseVentilationCheck',
+          'testRunResultCheck', 'pumpStatus', 'overallResult',
+          'issueDetails', 'correctiveAction', 'acknowledgedBy',
+          'acknowledgedStatus', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'hospitalId', 'pumpId', 'pumpCode', 'pumpName', 'pumpType',
+          'building', 'inspectorName', 'inspectorUid', 'inspectionDate',
+          'inspectionTime', 'inspectionFrequency', 'testRunType',
+          'systemPressurePsi', 'dieselFuelPercent', 'batteryVoltageV', 'runningHours',
+          'controllerAutoCheck', 'suctionDischargeValvesCheck',
+          'pressureGaugeReliefCheck', 'packingLeakSealCheck',
+          'dieselFuelBatteryCheck', 'pumpHouseVentilationCheck',
+          'testRunResultCheck', 'pumpStatus', 'overallResult',
+          'issueDetails', 'correctiveAction', 'acknowledgedBy',
+          'acknowledgedStatus', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.hospitalId == 'surin-hospital'
+        && isValidId(data.pumpId) && data.pumpId.size() <= 64
+        && data.pumpCode is string && data.pumpCode.size() >= 1 && data.pumpCode.size() <= 40
+        && data.pumpName is string && data.pumpName.size() >= 1 && data.pumpName.size() <= 120
+        && data.pumpType in ['electric', 'diesel', 'jockey']
+        && data.building is string && data.building.size() >= 1 && data.building.size() <= 160
+        && data.inspectorName is string && data.inspectorName.size() >= 1 && data.inspectorName.size() <= 120
+        && isValidId(data.inspectorUid)
+        && data.inspectionDate is string && data.inspectionDate.size() <= 20 && data.inspectionDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.inspectionTime is string && data.inspectionTime.size() <= 10 && data.inspectionTime.matches('^[0-9]{2}:[0-9]{2}$')
+        && data.inspectionFrequency in ['daily', 'weekly', 'monthly']
+        && data.testRunType in ['visual_only', 'no_flow_test', 'flow_test']
+        && (!('systemPressurePsi' in data) || data.systemPressurePsi == null || (data.systemPressurePsi is number && data.systemPressurePsi >= 0 && data.systemPressurePsi <= 1000))
+        && (!('dieselFuelPercent' in data) || data.dieselFuelPercent == null || (data.dieselFuelPercent is number && data.dieselFuelPercent >= 0 && data.dieselFuelPercent <= 100))
+        && (!('batteryVoltageV' in data) || data.batteryVoltageV == null || (data.batteryVoltageV is number && data.batteryVoltageV >= 0 && data.batteryVoltageV <= 60))
+        && (!('runningHours' in data) || data.runningHours == null || (data.runningHours is number && data.runningHours >= 0 && data.runningHours <= 500000))
+        && data.controllerAutoCheck in ['normal', 'abnormal']
+        && data.suctionDischargeValvesCheck in ['normal', 'abnormal']
+        && data.pressureGaugeReliefCheck in ['normal', 'abnormal']
+        && data.packingLeakSealCheck in ['normal', 'abnormal']
+        && data.dieselFuelBatteryCheck in ['normal', 'abnormal']
+        && data.pumpHouseVentilationCheck in ['normal', 'abnormal']
+        && data.testRunResultCheck in ['normal', 'abnormal']
+        && data.pumpStatus in ['ready', 'needs_attention', 'maintenance', 'offline']
+        && data.overallResult in ['normal', 'abnormal']
+        && data.issueDetails is string && data.issueDetails.size() <= 1000
+        && data.correctiveAction is string && data.correctiveAction.size() <= 1000
+        && data.acknowledgedBy is string && data.acknowledgedBy.size() <= 120
+        && data.acknowledgedStatus in ['pending', 'acknowledged']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: Building
+    function isValidBuilding(data) {
+      return data.keys().hasAll([
+          'id', 'hospitalId', 'unitNumber', 'code', 'name', 'shortName',
+          'floors', 'floorDepartments', 'notes', 'updatedByUid', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'hospitalId', 'unitNumber', 'code', 'name', 'shortName',
+          'floors', 'floorDepartments', 'notes', 'updatedByUid', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id) && data.id.size() <= 64
+        && data.hospitalId == 'surin-hospital'
+        && data.unitNumber is number && data.unitNumber >= 1 && data.unitNumber <= 1000
+        && data.code is string && data.code.size() >= 1 && data.code.size() <= 32
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
+        && data.shortName is string && data.shortName.size() <= 60
+        && data.floors is list && data.floors.size() <= 40
+        && data.floorDepartments is list && data.floorDepartments.size() <= 150
+        && data.notes is string && data.notes.size() <= 500
+        && isValidId(data.updatedByUid) && data.updatedByUid == request.auth.uid
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // Collection: /staff/{userId} (PII strictly isolated to owner or Admin)
     match /staff/{userId} {
       allow get: if isAuthenticated() && isValidId(userId) && (userId == request.auth.uid || isAdmin());
@@ -349,12 +674,25 @@ service cloud.firestore {
                 incoming().status == 'active'
                 && exists(/databases/$(database)/documents/roleInvites/$(request.auth.token.email.lower().replace('[^a-z0-9]', '_')))
                 && get(/databases/$(database)/documents/roleInvites/$(request.auth.token.email.lower().replace('[^a-z0-9]', '_'))).data.role == incoming().role
+                && matchesInviteZones(
+                  get(/databases/$(database)/documents/roleInvites/$(request.auth.token.email.lower().replace('[^a-z0-9]', '_'))).data,
+                  incoming()
+                )
+                && matchesInviteModules(
+                  get(/databases/$(database)/documents/roleInvites/$(request.auth.token.email.lower().replace('[^a-z0-9]', '_'))).data,
+                  incoming()
+                )
                 && (
                   incoming().role in ['viewer', 'inspector']
                   || isVerified()
                 )
               )
-              || (incoming().role == 'viewer' && incoming().status == 'suspended')
+              || (
+                incoming().role == 'viewer'
+                && incoming().status == 'suspended'
+                && (!('assignedExtinguisherZones' in incoming()) || incoming().assignedExtinguisherZones.size() == 0)
+                && (!('allowedModules' in incoming()) || incoming().allowedModules.size() == 0)
+              )
             ))
           || (isAdmin() && (!('status' in incoming()) || incoming().status in ['active', 'suspended']))
         );
@@ -366,12 +704,12 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          // Action 1: Self updating own displayName/department only (cannot change role or status)
+          // Action 1: Self updating own displayName/department only (cannot change role, status, allowedModules, or assignedExtinguisherZones)
           (userId == request.auth.uid && isActiveStatus(existing())
             && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'department', 'updatedAt']))
           ||
-          // Action 2: Admin managing staff role, status, and profile details
-          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'department', 'role', 'status', 'updatedAt']))
+          // Action 2: Admin managing staff role, status, allowed modules, extinguisher zone responsibility, and profile details
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'department', 'role', 'status', 'assignedExtinguisherZones', 'allowedModules', 'updatedAt']))
         );
       allow delete: if isAdmin() && isValidId(userId) && userId != request.auth.uid;
     }
@@ -398,14 +736,14 @@ service cloud.firestore {
         && incoming().hospitalId == existing().hospitalId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'department', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'department', 'assignedExtinguisherZones', 'allowedModules', 'updatedAt']);
       allow delete: if isAdmin() && isValidId(inviteId);
     }
 
     // Collection: /generators/{generatorId}
     match /generators/{generatorId} {
-      allow get: if isAuthenticated() && isValidId(generatorId) && isActiveMember();
-      allow list: if isActiveMember() && resource.data.hospitalId == 'surin-hospital';
+      allow get: if isAuthenticated() && isValidId(generatorId) && canAccessModule('generators');
+      allow list: if canAccessModule('generators') && resource.data.hospitalId == 'surin-hospital';
       allow create: if isAuthenticated()
         && isValidId(generatorId)
         && isValidGenerator(incoming())
@@ -422,7 +760,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           // Action 1: Inspector/Supervisor/Admin updating fuel reading after inspection or refill
-          (isInspectorOrAbove() && incoming().diff(existing()).affectedKeys().hasOnly([
+          (isInspectorOrAbove() && canAccessModule('generators') && incoming().diff(existing()).affectedKeys().hasOnly([
             'brand', 'currentFuelLiters', 'fuelPercent', 'fuelStatus', 'machineStatus',
             'lastCheckedAt', 'lastInspectorName', 'notes', 'updatedByUid', 'updatedAt'
           ]))
@@ -440,8 +778,8 @@ service cloud.firestore {
 
     // Collection: /inspections/{inspectionId}
     match /inspections/{inspectionId} {
-      allow get: if isAuthenticated() && isValidId(inspectionId) && isActiveMember();
-      allow list: if isActiveMember() && resource.data.hospitalId == 'surin-hospital';
+      allow get: if isAuthenticated() && isValidId(inspectionId) && canAccessModule('generators');
+      allow list: if canAccessModule('generators') && resource.data.hospitalId == 'surin-hospital';
       allow create: if isAuthenticated()
         && isValidId(inspectionId)
         && isValidInspectionRecord(incoming())
@@ -451,6 +789,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().acknowledgedStatus == 'pending'
         && isInspectorOrAbove()
+        && canAccessModule('generators')
         && exists(/databases/$(database)/documents/generators/$(incoming().generatorId));
       allow update: if isAuthenticated()
         && isValidId(inspectionId)
@@ -463,7 +802,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           // Action 1: Supervisor or Admin acknowledging pending inspection (Terminal State Lock)
-          (isSupervisorOrAdmin() && existing().acknowledgedStatus == 'pending'
+          (isSupervisorOrAdmin() && canAccessModule('generators') && existing().acknowledgedStatus == 'pending'
             && incoming().acknowledgedStatus == 'acknowledged'
             && incoming().diff(existing()).affectedKeys().hasOnly(['acknowledgedBy', 'acknowledgedStatus', 'updatedAt']))
           ||
@@ -477,7 +816,7 @@ service cloud.firestore {
 
     // Collection: /inspectionPhotos/{photoId} (On-demand compressed evidence photos)
     match /inspectionPhotos/{photoId} {
-      allow get: if isAuthenticated() && isValidId(photoId) && isActiveMember();
+      allow get: if isAuthenticated() && isValidId(photoId) && canAccessModule('generators');
       allow list: if false;
       allow create: if isAuthenticated()
         && isValidId(photoId)
@@ -486,6 +825,7 @@ service cloud.firestore {
         && incoming().uploadedByUid == request.auth.uid
         && incoming().createdAt == request.time
         && isInspectorOrAbove()
+        && canAccessModule('generators')
         && existsAfter(/databases/$(database)/documents/inspections/$(incoming().inspectionId));
       allow update: if false;
       allow delete: if isAdmin() && isValidId(photoId);
@@ -493,8 +833,8 @@ service cloud.firestore {
 
     // Collection: /refillLogs/{refillId}
     match /refillLogs/{refillId} {
-      allow get: if isAuthenticated() && isValidId(refillId) && isActiveMember();
-      allow list: if isActiveMember() && resource.data.hospitalId == 'surin-hospital';
+      allow get: if isAuthenticated() && isValidId(refillId) && canAccessModule('generators');
+      allow list: if canAccessModule('generators') && resource.data.hospitalId == 'surin-hospital';
       allow create: if isAuthenticated()
         && isValidId(refillId)
         && isValidRefillLog(incoming())
@@ -502,6 +842,7 @@ service cloud.firestore {
         && incoming().recordedByUid == request.auth.uid
         && incoming().createdAt == request.time
         && isInspectorOrAbove()
+        && canAccessModule('generators')
         && exists(/databases/$(database)/documents/generators/$(incoming().generatorId));
       allow update: if false;
       allow delete: if isAdmin() && isValidId(refillId);
@@ -509,14 +850,15 @@ service cloud.firestore {
 
     // Collection: /hospitalSettings/{settingId}
     match /hospitalSettings/{settingId} {
-      allow get: if isAuthenticated() && isValidId(settingId) && settingId == 'surin-hospital' && isActiveMember();
+      allow get: if isAuthenticated() && isValidId(settingId) && settingId == 'surin-hospital' && canAccessModule('generators');
       allow list: if false;
       allow create: if isAuthenticated()
         && isValidId(settingId)
         && settingId == 'surin-hospital'
         && isValidHospitalSettings(incoming())
         && incoming().updatedAt == request.time
-        && isSupervisorOrAdmin();
+        && isSupervisorOrAdmin()
+        && canAccessModule('generators');
       allow update: if isAuthenticated()
         && isValidId(settingId)
         && settingId == 'surin-hospital'
@@ -531,13 +873,251 @@ service cloud.firestore {
             'updatedByUid', 'updatedAt'
           ]))
           ||
-          (isSupervisorOrAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+          (isSupervisorOrAdmin() && canAccessModule('generators') && incoming().diff(existing()).affectedKeys().hasOnly([
             'inspectionSchedule', 'sufficientThreshold', 'watchThreshold', 'refillThreshold',
             'alertLineEnabled', 'alertEmailEnabled', 'alertRecipientNote',
             'updatedByUid', 'updatedAt'
           ]))
         );
       allow delete: if false;
+    }
+
+    // Collection: /extinguishers/{extinguisherId}
+    match /extinguishers/{extinguisherId} {
+      allow get: if isAuthenticated() && isValidId(extinguisherId) && canAccessModule('extinguishers');
+      allow list: if canAccessModule('extinguishers') && resource.data.hospitalId == 'surin-hospital';
+      allow create: if isAuthenticated()
+        && isValidId(extinguisherId)
+        && isValidExtinguisher(incoming())
+        && incoming().id == extinguisherId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isAuthenticated()
+        && isValidId(extinguisherId)
+        && isValidExtinguisher(incoming())
+        && incoming().id == existing().id
+        && incoming().hospitalId == existing().hospitalId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Inspector (within assigned building/floor) or Supervisor/Admin updating readiness after periodic check
+          (isInspectorOrAbove()
+            && canAccessModule('extinguishers')
+            && canInspectExtinguisherDoc(extinguisherId)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'lastCheckedAt', 'lastInspectorName', 'lastResult', 'notes', 'updatedByUid', 'updatedAt'
+          ]))
+          ||
+          // Action 2: Admin updating fire extinguisher registration specifications
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'unitNumber', 'code', 'building', 'floor', 'department', 'floorZone', 'extinguisherType', 'capacityLabel',
+            'brand', 'serialNumber', 'expiryDate', 'status', 'lastCheckedAt', 'lastInspectorName',
+            'lastResult', 'notes', 'updatedByUid', 'updatedAt'
+          ]))
+        );
+      allow delete: if isAdmin() && isValidId(extinguisherId);
+    }
+
+    // Collection: /extinguisherInspections/{inspectionId}
+    match /extinguisherInspections/{inspectionId} {
+      allow get: if isAuthenticated() && isValidId(inspectionId) && canAccessModule('extinguishers');
+      allow list: if canAccessModule('extinguishers') && resource.data.hospitalId == 'surin-hospital';
+      allow create: if isAuthenticated()
+        && isValidId(inspectionId)
+        && isValidExtinguisherInspection(incoming())
+        && incoming().id == inspectionId
+        && incoming().inspectorUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().acknowledgedStatus == 'pending'
+        && isInspectorOrAbove()
+        && canAccessModule('extinguishers')
+        && exists(/databases/$(database)/documents/extinguishers/$(incoming().extinguisherId))
+        && canInspectExtinguisherDoc(incoming().extinguisherId);
+      allow update: if isAuthenticated()
+        && isValidId(inspectionId)
+        && isValidExtinguisherInspection(incoming())
+        && incoming().id == existing().id
+        && incoming().hospitalId == existing().hospitalId
+        && incoming().extinguisherId == existing().extinguisherId
+        && incoming().inspectorUid == existing().inspectorUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Supervisor or Admin acknowledging pending inspection (Terminal State Lock)
+          (isSupervisorOrAdmin() && canAccessModule('extinguishers') && existing().acknowledgedStatus == 'pending'
+            && incoming().acknowledgedStatus == 'acknowledged'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['acknowledgedBy', 'acknowledgedStatus', 'updatedAt']))
+          ||
+          // Action 2: Admin correction override
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'issueDetails', 'correctiveAction', 'acknowledgedBy', 'acknowledgedStatus', 'overallResult', 'updatedAt'
+          ]))
+        );
+      allow delete: if isAdmin() && isValidId(inspectionId);
+    }
+
+    // Collection: /electricalShifts/{shiftId}
+    match /electricalShifts/{shiftId} {
+      allow get: if isAuthenticated() && isValidId(shiftId) && canAccessModule('electrical');
+      allow list: if canAccessModule('electrical') && resource.data.hospitalId == 'surin-hospital';
+      allow create: if isAuthenticated()
+        && isValidId(shiftId)
+        && isValidElectricalShift(incoming())
+        && incoming().id == shiftId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isSupervisorOrAdmin()
+        && canAccessModule('electrical');
+      allow update: if isAuthenticated()
+        && isValidId(shiftId)
+        && isValidElectricalShift(incoming())
+        && incoming().id == existing().id
+        && incoming().hospitalId == existing().hospitalId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isSupervisorOrAdmin()
+        && canAccessModule('electrical')
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'shiftDate', 'shiftType', 'technicianName', 'technicianPhone',
+          'utilityTechName', 'utilityTechPhone',
+          'zoneResponsibility', 'notes', 'updatedByUid', 'updatedAt'
+        ]);
+      allow delete: if isSupervisorOrAdmin() && canAccessModule('electrical') && isValidId(shiftId);
+    }
+
+    // Collection: /electricalShiftReports/{reportId}
+    match /electricalShiftReports/{reportId} {
+      allow get: if isAuthenticated() && isValidId(reportId) && canAccessModule('electrical');
+      allow list: if canAccessModule('electrical') && resource.data.hospitalId == 'surin-hospital';
+      allow create: if isAuthenticated()
+        && isValidId(reportId)
+        && isValidElectricalShiftReport(incoming())
+        && incoming().id == reportId
+        && incoming().technicianUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().acknowledgedStatus == 'pending'
+        && isInspectorOrAbove()
+        && canAccessModule('electrical');
+      allow update: if isAuthenticated()
+        && isValidId(reportId)
+        && isValidElectricalShiftReport(incoming())
+        && incoming().id == existing().id
+        && incoming().hospitalId == existing().hospitalId
+        && incoming().technicianUid == existing().technicianUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Supervisor or Admin acknowledging pending shift report (Terminal State Lock)
+          (isSupervisorOrAdmin() && canAccessModule('electrical') && existing().acknowledgedStatus == 'pending'
+            && incoming().acknowledgedStatus == 'acknowledged'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['acknowledgedBy', 'acknowledgedStatus', 'updatedAt']))
+          ||
+          // Action 2: Admin correction override
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'workSummary', 'handoverNote', 'shiftStatus', 'acknowledgedBy', 'acknowledgedStatus', 'updatedAt'
+          ]))
+        );
+      allow delete: if isAdmin() && isValidId(reportId);
+    }
+
+    // Collection: /firePumps/{pumpId}
+    match /firePumps/{pumpId} {
+      allow get: if isAuthenticated() && isValidId(pumpId) && canAccessModule('firepumps');
+      allow list: if canAccessModule('firepumps') && resource.data.hospitalId == 'surin-hospital';
+      allow create: if isAuthenticated()
+        && isValidId(pumpId)
+        && isValidFirePump(incoming())
+        && incoming().id == pumpId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isAuthenticated()
+        && isValidId(pumpId)
+        && isValidFirePump(incoming())
+        && incoming().id == existing().id
+        && incoming().hospitalId == existing().hospitalId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Inspector/Supervisor/Admin updating readiness after inspection
+          (isInspectorOrAbove() && canAccessModule('firepumps') && incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'lastCheckedAt', 'lastInspectorName', 'lastResult', 'notes', 'updatedByUid', 'updatedAt'
+          ]))
+          ||
+          // Action 2: Admin updating fire pump registration specifications
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'unitNumber', 'code', 'name', 'pumpType', 'building', 'flowCapacity',
+            'brand', 'serialNumber', 'status', 'lastCheckedAt', 'lastInspectorName',
+            'lastResult', 'notes', 'updatedByUid', 'updatedAt'
+          ]))
+        );
+      allow delete: if isAdmin() && isValidId(pumpId);
+    }
+
+    // Collection: /firePumpInspections/{inspectionId}
+    match /firePumpInspections/{inspectionId} {
+      allow get: if isAuthenticated() && isValidId(inspectionId) && canAccessModule('firepumps');
+      allow list: if canAccessModule('firepumps') && resource.data.hospitalId == 'surin-hospital';
+      allow create: if isAuthenticated()
+        && isValidId(inspectionId)
+        && isValidFirePumpInspection(incoming())
+        && incoming().id == inspectionId
+        && incoming().inspectorUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().acknowledgedStatus == 'pending'
+        && isInspectorOrAbove()
+        && canAccessModule('firepumps')
+        && exists(/databases/$(database)/documents/firePumps/$(incoming().pumpId));
+      allow update: if isAuthenticated()
+        && isValidId(inspectionId)
+        && isValidFirePumpInspection(incoming())
+        && incoming().id == existing().id
+        && incoming().hospitalId == existing().hospitalId
+        && incoming().pumpId == existing().pumpId
+        && incoming().inspectorUid == existing().inspectorUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Supervisor or Admin acknowledging pending inspection (Terminal State Lock)
+          (isSupervisorOrAdmin() && canAccessModule('firepumps') && existing().acknowledgedStatus == 'pending'
+            && incoming().acknowledgedStatus == 'acknowledged'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['acknowledgedBy', 'acknowledgedStatus', 'updatedAt']))
+          ||
+          // Action 2: Admin correction override
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'issueDetails', 'correctiveAction', 'acknowledgedBy', 'acknowledgedStatus', 'overallResult', 'updatedAt'
+          ]))
+        );
+      allow delete: if isAdmin() && isValidId(inspectionId);
+    }
+
+    // Collection: /buildings/{buildingId} (Master registry of buildings, floors, and departments)
+    match /buildings/{buildingId} {
+      allow get: if isAuthenticated() && isValidId(buildingId) && isActiveMember();
+      allow list: if isActiveMember() && resource.data.hospitalId == 'surin-hospital';
+      allow create: if isAuthenticated()
+        && isValidId(buildingId)
+        && isValidBuilding(incoming())
+        && incoming().id == buildingId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isAuthenticated()
+        && isValidId(buildingId)
+        && isValidBuilding(incoming())
+        && incoming().id == existing().id
+        && incoming().hospitalId == existing().hospitalId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'unitNumber', 'code', 'name', 'shortName', 'floors', 'floorDepartments', 'notes', 'updatedByUid', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(buildingId);
     }
   }
 }

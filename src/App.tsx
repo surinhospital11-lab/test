@@ -1,34 +1,67 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  Building2,
+  CalendarDays,
   ClipboardCheck,
   FileSpreadsheet,
+  Flame,
   Fuel,
+  Gauge,
   History,
   LayoutDashboard,
   Leaf,
   LogOut,
   Menu,
   Moon,
+  Palette,
   Server,
   ShieldCheck,
   Sun,
   X,
+  Zap,
 } from 'lucide-react';
+import { BuildingRegistryView } from './components/BuildingRegistryView';
 import { DashboardView } from './components/DashboardView';
+import { DisplaySettingsView } from './components/DisplaySettingsView';
+import {
+  ElectricalDutyModuleView,
+  ElectricalDutySubTab,
+} from './components/ElectricalDutyModuleView';
+import {
+  ExtinguisherModuleView,
+  ExtinguisherSubTab,
+} from './components/ExtinguisherModuleView';
+import {
+  FirePumpModuleView,
+  FirePumpSubTab,
+} from './components/FirePumpModuleView';
 import { HistoryView } from './components/HistoryView';
 import { InspectionFormView } from './components/InspectionFormView';
 import { LoginView, SuspendedView } from './components/LoginView';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallControls';
 import { RegistryView } from './components/RegistryView';
 import { ReportsAndSheetsView } from './components/ReportsAndSheetsView';
+import { SuccessConfettiModal } from './components/SuccessConfettiModal';
 import { UsersPermissionsView } from './components/UsersPermissionsView';
 import { formatAccountIdentifier, ROLE_META } from './data/roles';
+import { useBuildingSystem } from './hooks/useBuildingSystem';
+import { useDisplaySettings } from './hooks/useDisplaySettings';
+import { useElectricalDutySystem } from './hooks/useElectricalDutySystem';
+import { useExtinguisherSystem } from './hooks/useExtinguisherSystem';
+import { useFirePumpSystem } from './hooks/useFirePumpSystem';
 import { useFuelSystem } from './hooks/useFuelSystem';
 import { ThemeMode } from './types/generator';
+import { maskEmail } from './utils/displaySettings';
 
-type NavView = 'dashboard' | 'inspect' | 'registry' | 'history' | 'reports' | 'permissions';
-
-const THEME_STORAGE_KEY = 'surin-fuel-theme';
+type ActiveModule =
+  | 'generators'
+  | 'extinguishers'
+  | 'electrical'
+  | 'firepumps'
+  | 'buildings'
+  | 'permissions'
+  | 'display';
+type GeneratorSubTab = 'dashboard' | 'inspect' | 'registry' | 'history' | 'reports';
 
 const THEME_OPTIONS: { id: ThemeMode; label: string; icon: typeof Sun }[] = [
   { id: 'light', label: 'สว่าง', icon: Sun },
@@ -36,105 +69,206 @@ const THEME_OPTIONS: { id: ThemeMode; label: string; icon: typeof Sun }[] = [
   { id: 'emerald', label: 'มรกต สธ.', icon: Leaf },
 ];
 
-function getInitialTheme(): ThemeMode {
-  try {
-    const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
-    if (saved === 'light' || saved === 'dark' || saved === 'emerald') {
-      return saved;
-    }
-  } catch {
-    // Ignore storage access errors
-  }
-  return 'light';
-}
+const GENERATOR_SUB_TABS: {
+  id: GeneratorSubTab;
+  label: string;
+  breadcrumb: string;
+  icon: typeof LayoutDashboard;
+  requiresInspect?: boolean;
+}[] = [
+  {
+    id: 'dashboard',
+    label: 'ภาพรวม Dashboard',
+    breadcrumb: 'ภาพรวมน้ำมันและเครื่องกำเนิดไฟฟ้า',
+    icon: LayoutDashboard,
+  },
+  {
+    id: 'inspect',
+    label: 'บันทึกตรวจเช็ก (4 ส่วน)',
+    breadcrumb: 'แบบฟอร์มตรวจเช็กเครื่องกำเนิดไฟฟ้า',
+    icon: ClipboardCheck,
+    requiresInspect: true,
+  },
+  {
+    id: 'registry',
+    label: 'ทะเบียนเครื่อง',
+    breadcrumb: 'ทะเบียนเครื่องกำเนิดไฟฟ้า',
+    icon: Server,
+  },
+  {
+    id: 'history',
+    label: 'ประวัติและรับทราบผล',
+    breadcrumb: 'ประวัติการตรวจสอบเครื่องกำเนิดไฟฟ้า',
+    icon: History,
+  },
+  {
+    id: 'reports',
+    label: 'รายงาน & Sheets',
+    breadcrumb: 'รายงานผู้บริหารและการตั้งค่า',
+    icon: FileSpreadsheet,
+  },
+];
+
+const EXTINGUISHER_BREADCRUMBS: Record<ExtinguisherSubTab, string> = {
+  overview: 'ภาพรวมเครื่องดับเพลิง',
+  inspect: 'บันทึกตรวจเช็กเครื่องดับเพลิง',
+  registry: 'ทะเบียนถังดับเพลิง',
+  history: 'ประวัติการตรวจเช็กถังดับเพลิง',
+};
+
+const ELECTRICAL_BREADCRUMBS: Record<ElectricalDutySubTab, string> = {
+  overview: 'ภาพรวมช่างเวรไฟฟ้าและสาธารณูปโภค',
+  roster: 'ตารางเวรช่างไฟฟ้าและสาธารณูปโภค',
+  report: 'เขียนรายงานช่างเวร (2 ตำแหน่ง)',
+  history: 'ประวัติรายงานช่างเวร',
+};
+
+const FIRE_PUMP_BREADCRUMBS: Record<FirePumpSubTab, string> = {
+  overview: 'ภาพรวมระบบ Fire Pump',
+  inspect: 'บันทึกตรวจเช็ก Fire Pump',
+  registry: 'ทะเบียนเครื่อง Fire Pump',
+  history: 'ประวัติการตรวจเช็ก Fire Pump',
+};
 
 export default function App() {
-  const [activeView, setActiveView] = useState<NavView>('dashboard');
+  const [activeModule, setActiveModule] = useState<ActiveModule>('generators');
+  const [genTab, setGenTab] = useState<GeneratorSubTab>('dashboard');
+  const [extTab, setExtTab] = useState<ExtinguisherSubTab>('overview');
+  const [elecTab, setElecTab] = useState<ElectricalDutySubTab>('overview');
+  const [fpTab, setFpTab] = useState<FirePumpSubTab>('overview');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [inspectTargetId, setInspectTargetId] = useState<string | null>(null);
   const [editTargetId, setEditTargetId] = useState<string | null>(null);
   const [refillTargetId, setRefillTargetId] = useState<string | null>(null);
-  const [theme, setTheme] = useState<ThemeMode>(getInitialTheme);
 
+  const display = useDisplaySettings();
+  const theme = display.legacyTheme;
+  const setTheme = display.setQuickTheme;
   const system = useFuelSystem();
 
-  useEffect(() => {
-    const root = document.documentElement;
-    root.classList.remove('dark', 'theme-emerald');
-    if (theme === 'dark') {
-      root.classList.add('dark');
-    } else if (theme === 'emerald') {
-      root.classList.add('theme-emerald');
-    }
-    try {
-      window.localStorage.setItem(THEME_STORAGE_KEY, theme);
-    } catch {
-      // Ignore storage access errors
-    }
-  }, [theme]);
+  const staffDisplayName =
+    system.staffProfile?.displayName ||
+    system.user?.displayName ||
+    'เจ้าหน้าที่โรงพยาบาลสุรินทร์';
+
+  const canAccessExtinguishers = system.allowedModules.includes('extinguishers');
+  const canAccessElectrical = system.allowedModules.includes('electrical');
+  const canAccessFirePumps = system.allowedModules.includes('firepumps');
+  const canAccessGenerators = system.allowedModules.includes('generators');
+
+  const extinguisherSystem = useExtinguisherSystem({
+    user: system.user,
+    authReady: system.authReady,
+    staffReady: system.staffReady,
+    isSuspended: system.isSuspended,
+    canAccess: canAccessExtinguishers,
+    staffDisplayName,
+    currentRole: system.currentRole,
+    assignedExtinguisherZones: system.staffProfile?.assignedExtinguisherZones,
+    permissions: system.permissions,
+    showToast: system.showToast,
+  });
+
+  const electricalDutySystem = useElectricalDutySystem({
+    user: system.user,
+    authReady: system.authReady,
+    staffReady: system.staffReady,
+    isSuspended: system.isSuspended,
+    canAccess: canAccessElectrical,
+    staffDisplayName,
+    permissions: system.permissions,
+    showToast: system.showToast,
+  });
+
+  const firePumpSystem = useFirePumpSystem({
+    user: system.user,
+    authReady: system.authReady,
+    staffReady: system.staffReady,
+    isSuspended: system.isSuspended,
+    canAccess: canAccessFirePumps,
+    staffDisplayName,
+    permissions: system.permissions,
+    showToast: system.showToast,
+  });
+
+  const buildingSystem = useBuildingSystem({
+    user: system.user,
+    authReady: system.authReady,
+    staffReady: system.staffReady,
+    isSuspended: system.isSuspended,
+    permissions: system.permissions,
+    showToast: system.showToast,
+  });
 
   useEffect(() => {
-    if (activeView === 'inspect' && !system.permissions.canInspect) {
-      setActiveView('dashboard');
+    if (!system.staffReady || system.isSuspended) return;
+    if (
+      activeModule !== 'buildings' &&
+      activeModule !== 'permissions' &&
+      activeModule !== 'display' &&
+      !system.allowedModules.includes(activeModule)
+    ) {
+      setActiveModule(system.allowedModules[0] || 'permissions');
     }
-  }, [activeView, system.permissions.canInspect]);
+  }, [activeModule, system.allowedModules, system.staffReady, system.isSuspended]);
 
-  const navItems = useMemo(() => {
-    const items: { id: NavView; label: string; breadcrumb: string; icon: typeof LayoutDashboard }[] = [
-      { id: 'dashboard', label: 'ภาพรวม Dashboard', breadcrumb: 'ภาพรวมน้ำมันเชื้อเพลิง', icon: LayoutDashboard },
-    ];
-    if (system.permissions.canInspect) {
-      items.push({
-        id: 'inspect',
-        label: 'บันทึกตรวจเช็ก (4 ส่วน)',
-        breadcrumb: 'แบบฟอร์มตรวจเช็กประจำวัน',
-        icon: ClipboardCheck,
-      });
+  useEffect(() => {
+    if (genTab === 'inspect' && !system.permissions.canInspect) {
+      setGenTab('dashboard');
     }
-    items.push(
-      { id: 'registry', label: 'ทะเบียนเครื่อง (10 เครื่อง)', breadcrumb: 'ทะเบียนเครื่องกำเนิดไฟฟ้า', icon: Server },
-      { id: 'history', label: 'ประวัติและรับทราบผล', breadcrumb: 'ประวัติการตรวจสอบ', icon: History },
-      { id: 'reports', label: 'รายงานผู้บริหาร & Sheets', breadcrumb: 'รายงานและการตั้งค่า', icon: FileSpreadsheet },
-      {
-        id: 'permissions',
-        label: system.isAdmin ? 'ผู้ใช้งานและสิทธิ์' : 'สิทธิ์การใช้งานของฉัน',
-        breadcrumb: 'ผู้ใช้งานและสิทธิ์',
-        icon: ShieldCheck,
-      }
-    );
-    return items;
-  }, [system.permissions.canInspect, system.isAdmin]);
+    if (extTab === 'inspect' && !system.permissions.canInspect) {
+      setExtTab('overview');
+    }
+    if (elecTab === 'report' && !system.permissions.canInspect) {
+      setElecTab('overview');
+    }
+    if (fpTab === 'inspect' && !system.permissions.canInspect) {
+      setFpTab('overview');
+    }
+  }, [genTab, extTab, elecTab, fpTab, system.permissions.canInspect]);
 
-  const currentNav = navItems.find((item) => item.id === activeView) || navItems[0];
+  const visibleGenTabs = useMemo(
+    () =>
+      GENERATOR_SUB_TABS.filter(
+        (tab) => !tab.requiresInspect || system.permissions.canInspect
+      ),
+    [system.permissions.canInspect]
+  );
+
+  const currentGenTabMeta =
+    visibleGenTabs.find((tab) => tab.id === genTab) || visibleGenTabs[0];
 
   const handleStartInspection = useCallback(
     (generatorId?: string) => {
-      if (!system.permissions.canInspect) return;
+      if (!system.permissions.canInspect || !canAccessGenerators) return;
       setInspectTargetId(generatorId || null);
-      setActiveView('inspect');
+      setActiveModule('generators');
+      setGenTab('inspect');
       setMobileMenuOpen(false);
     },
-    [system.permissions.canInspect]
+    [system.permissions.canInspect, canAccessGenerators]
   );
 
   const handleEditGenerator = useCallback(
     (generatorId: string) => {
-      if (!system.permissions.canEditSpecs) return;
+      if (!system.permissions.canEditSpecs || !canAccessGenerators) return;
       setEditTargetId(generatorId);
-      setActiveView('registry');
+      setActiveModule('generators');
+      setGenTab('registry');
       setMobileMenuOpen(false);
     },
-    [system.permissions.canEditSpecs]
+    [system.permissions.canEditSpecs, canAccessGenerators]
   );
 
   const handleOpenRefill = useCallback(
     (generatorId: string) => {
-      if (!system.permissions.canRefill) return;
+      if (!system.permissions.canRefill || !canAccessGenerators) return;
       setRefillTargetId(generatorId);
-      setActiveView('registry');
+      setActiveModule('generators');
+      setGenTab('registry');
       setMobileMenuOpen(false);
     },
-    [system.permissions.canRefill]
+    [system.permissions.canRefill, canAccessGenerators]
   );
 
   const handleClearRegistryModals = useCallback(() => {
@@ -142,33 +276,39 @@ export default function App() {
     setRefillTargetId(null);
   }, []);
 
-  const staffDisplayName =
-    system.staffProfile?.displayName ||
-    system.user?.displayName ||
-    'เจ้าหน้าที่โรงพยาบาลสุรินทร์';
-
   const roleMeta = ROLE_META[system.currentRole];
 
-  const renderToast = () =>
-    system.toast ? (
+  const renderToast = () => {
+    if (!system.toast) return null;
+    if (system.toast.type === 'success') {
+      return (
+        <SuccessConfettiModal
+          open
+          confettiKey={system.toast.id}
+          title="ดำเนินการสำเร็จ"
+          message={system.toast.message}
+          onClose={system.clearToast}
+        />
+      );
+    }
+    return (
       <div
         role="status"
         className={`fixed bottom-5 right-5 z-50 max-w-md px-4 py-3 rounded-xl border text-sm font-medium shadow-lg no-print ${
-          system.toast.type === 'success'
-            ? 'bg-emerald-900 text-white border-emerald-800'
-            : system.toast.type === 'error'
+          system.toast.type === 'error'
             ? 'bg-red-900 text-white border-red-800'
             : 'bg-slate-900 text-white border-slate-800'
         }`}
       >
         {system.toast.message}
       </div>
-    ) : null;
+    );
+  };
 
   // 1. Auth / Staff Profile Loading Gate
   if (!system.authReady || (system.user && !system.staffReady)) {
     return (
-      <div className="min-h-screen bg-[#F8FAFC] dark:bg-[#0B1120] text-[#0F172A] dark:text-slate-100 flex items-center justify-center p-6">
+      <div className="min-h-screen bg-app text-app flex items-center justify-center p-6">
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-8 py-7 text-center space-y-3 max-w-sm w-full">
           <div className="w-10 h-10 rounded-lg btn-accent flex items-center justify-center mx-auto">
             <Fuel className="w-5 h-5" />
@@ -249,8 +389,210 @@ export default function App() {
     </div>
   );
 
+  const renderSidebarNav = (closeDrawer?: () => void) => (
+    <nav className="flex-1 p-3 space-y-5 overflow-y-auto">
+      <div className="space-y-1">
+        <div className="px-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+          โมดูลงานตรวจเช็ก
+        </div>
+
+        {system.allowedModules.length === 0 && (
+          <div className="px-3 py-2 text-xs text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 rounded-lg">
+            ยังไม่ได้รับสิทธิ์เข้าถึงโมดูลใด กรุณาติดต่อผู้ดูแลระบบ
+          </div>
+        )}
+
+        {canAccessGenerators && (
+          <button
+            type="button"
+            onClick={() => {
+              setActiveModule('generators');
+              closeDrawer?.();
+            }}
+            className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap ${
+              activeModule === 'generators'
+                ? 'bg-slate-100 dark:bg-slate-800 text-accent'
+                : 'text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-slate-100'
+            }`}
+          >
+            <span className="inline-flex items-center gap-3 min-w-0">
+              <Fuel className="w-4 h-4 shrink-0" />
+              <span className="truncate">1. เครื่องกำเนิดไฟฟ้า</span>
+            </span>
+            <span className="text-xs font-mono-num text-slate-400 dark:text-slate-500 shrink-0">
+              {system.generators.length}
+            </span>
+          </button>
+        )}
+
+        {canAccessExtinguishers && (
+          <button
+            type="button"
+            onClick={() => {
+              setActiveModule('extinguishers');
+              closeDrawer?.();
+            }}
+            className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap ${
+              activeModule === 'extinguishers'
+                ? 'bg-slate-100 dark:bg-slate-800 text-accent'
+                : 'text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-slate-100'
+            }`}
+          >
+            <span className="inline-flex items-center gap-3 min-w-0">
+              <Flame className="w-4 h-4 shrink-0" />
+              <span className="truncate">2. เครื่องดับเพลิง</span>
+            </span>
+            <span className="text-xs font-mono-num text-slate-400 dark:text-slate-500 shrink-0">
+              {extinguisherSystem.extinguishers.length}
+            </span>
+          </button>
+        )}
+
+        {canAccessElectrical && (
+          <button
+            type="button"
+            onClick={() => {
+              setActiveModule('electrical');
+              closeDrawer?.();
+            }}
+            className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap ${
+              activeModule === 'electrical'
+                ? 'bg-slate-100 dark:bg-slate-800 text-accent'
+                : 'text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-slate-100'
+            }`}
+          >
+            <span className="inline-flex items-center gap-3 min-w-0">
+              <Zap className="w-4 h-4 shrink-0" />
+              <span className="truncate">3. ช่างเวรไฟฟ้าและสาธารณูปโภค</span>
+            </span>
+            <span className="text-xs font-mono-num text-slate-400 dark:text-slate-500 shrink-0">
+              {electricalDutySystem.reports.length}
+            </span>
+          </button>
+        )}
+
+        {canAccessFirePumps && (
+          <button
+            type="button"
+            onClick={() => {
+              setActiveModule('firepumps');
+              closeDrawer?.();
+            }}
+            className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap ${
+              activeModule === 'firepumps'
+                ? 'bg-slate-100 dark:bg-slate-800 text-accent'
+                : 'text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-slate-100'
+            }`}
+          >
+            <span className="inline-flex items-center gap-3 min-w-0">
+              <Gauge className="w-4 h-4 shrink-0" />
+              <span className="truncate">4. ตรวจเช็ค Fire Pump</span>
+            </span>
+            <span className="text-xs font-mono-num text-slate-400 dark:text-slate-500 shrink-0">
+              {firePumpSystem.firePumps.length}
+            </span>
+          </button>
+        )}
+      </div>
+
+      <div className="space-y-1">
+        <div className="px-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+          การจัดการระบบ
+        </div>
+
+        <button
+          type="button"
+          onClick={() => {
+            setActiveModule('buildings');
+            closeDrawer?.();
+          }}
+          className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap ${
+            activeModule === 'buildings'
+              ? 'bg-slate-100 dark:bg-slate-800 text-accent'
+              : 'text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-slate-100'
+          }`}
+        >
+          <span className="inline-flex items-center gap-3 min-w-0">
+            <Building2 className="w-4 h-4 shrink-0" />
+            <span className="truncate">ทะเบียนอาคาร</span>
+          </span>
+          <span className="text-xs font-mono-num text-slate-400 dark:text-slate-500 shrink-0">
+            {buildingSystem.buildings.length}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setActiveModule('permissions');
+            closeDrawer?.();
+          }}
+          className={`w-full flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap ${
+            activeModule === 'permissions'
+              ? 'bg-slate-100 dark:bg-slate-800 text-accent'
+              : 'text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-slate-100'
+          }`}
+        >
+          <ShieldCheck className="w-4 h-4 shrink-0" />
+          <span className="truncate">
+            {system.isAdmin ? 'ผู้ใช้งานและสิทธิ์' : 'สิทธิ์การใช้งานของฉัน'}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setActiveModule('display');
+            closeDrawer?.();
+          }}
+          className={`w-full flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap ${
+            activeModule === 'display'
+              ? 'bg-slate-100 dark:bg-slate-800 text-accent'
+              : 'text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-slate-100'
+          }`}
+        >
+          <Palette className="w-4 h-4 shrink-0" />
+          <span className="truncate">การแสดงผล</span>
+        </button>
+      </div>
+    </nav>
+  );
+
+  const breadcrumbModuleLabel =
+    activeModule === 'generators'
+      ? 'โมดูล 1: เครื่องกำเนิดไฟฟ้า'
+      : activeModule === 'extinguishers'
+      ? 'โมดูล 2: ตรวจเช็คเครื่องดับเพลิง'
+      : activeModule === 'electrical'
+      ? 'โมดูล 3: ช่างเวรไฟฟ้าและสาธารณูปโภค'
+      : activeModule === 'firepumps'
+      ? 'โมดูล 4: ตรวจเช็ค Fire Pump'
+      : 'การจัดการระบบ';
+
+  const breadcrumbPageLabel =
+    activeModule === 'generators'
+      ? currentGenTabMeta.breadcrumb
+      : activeModule === 'extinguishers'
+      ? EXTINGUISHER_BREADCRUMBS[extTab]
+      : activeModule === 'electrical'
+      ? ELECTRICAL_BREADCRUMBS[elecTab]
+      : activeModule === 'firepumps'
+      ? FIRE_PUMP_BREADCRUMBS[fpTab]
+      : activeModule === 'buildings'
+      ? 'ทะเบียนอาคาร'
+      : activeModule === 'display'
+      ? 'การแสดงผล'
+      : 'ผู้ใช้งานและสิทธิ์';
+
+  const showTopInspectCta =
+    system.permissions.canInspect &&
+    ((activeModule === 'generators' && canAccessGenerators && genTab !== 'inspect') ||
+      (activeModule === 'extinguishers' && canAccessExtinguishers && extTab !== 'inspect') ||
+      (activeModule === 'electrical' && canAccessElectrical && elecTab !== 'report') ||
+      (activeModule === 'firepumps' && canAccessFirePumps && fpTab !== 'inspect'));
+
   return (
-    <div className="min-h-screen bg-[#F8FAFC] dark:bg-[#0B1120] text-[#0F172A] dark:text-slate-100 flex transition-colors">
+    <div className="min-h-screen bg-app text-app flex transition-colors">
       {/* Desktop Sidebar */}
       <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:shrink-0 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 sticky top-0 h-screen">
         <div className="px-5 py-5 border-b border-slate-200 dark:border-slate-800">
@@ -269,27 +611,7 @@ export default function App() {
           </div>
         </div>
 
-        <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const active = activeView === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setActiveView(item.id)}
-                className={`w-full flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap ${
-                  active
-                    ? 'bg-slate-100 dark:bg-slate-800 text-accent'
-                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-slate-100'
-                }`}
-              >
-                <Icon className="w-4 h-4 shrink-0" />
-                <span className="truncate">{item.label}</span>
-              </button>
-            );
-          })}
-        </nav>
+        {renderSidebarNav()}
 
         <div className="p-4 border-t border-slate-200 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-400 space-y-4">
           <PWAInstallButton />
@@ -301,7 +623,10 @@ export default function App() {
                 {staffDisplayName}
               </div>
               <div className="text-slate-500 dark:text-slate-400 truncate font-mono-num">
-                {formatAccountIdentifier(system.user.email || '')}
+                {maskEmail(
+                  formatAccountIdentifier(system.user.email || ''),
+                  display.settings.privacyMode
+                )}
               </div>
               <div className={`text-[11px] font-semibold mt-0.5 ${roleMeta.textColor}`}>
                 สิทธิ์: {roleMeta.shortLabel}
@@ -345,30 +670,7 @@ export default function App() {
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
-              {navItems.map((item) => {
-                const Icon = item.icon;
-                const active = activeView === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => {
-                      setActiveView(item.id);
-                      setMobileMenuOpen(false);
-                    }}
-                    className={`w-full flex items-center gap-3 px-3 py-3 text-sm font-medium rounded-lg ${
-                      active
-                        ? 'bg-slate-100 dark:bg-slate-800 text-accent'
-                        : 'text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-slate-100'
-                    }`}
-                  >
-                    <Icon className="w-4 h-4 shrink-0" />
-                    <span>{item.label}</span>
-                  </button>
-                );
-              })}
-            </nav>
+            {renderSidebarNav(() => setMobileMenuOpen(false))}
             <div className="p-4 border-t border-slate-200 dark:border-slate-800 space-y-4">
               <PWAInstallButton />
               {renderThemeSelector()}
@@ -413,26 +715,52 @@ export default function App() {
             </button>
             <div className="flex items-center gap-2 text-sm min-w-0">
               <span className="text-slate-500 dark:text-slate-400 hidden sm:inline whitespace-nowrap">
-                ระบบน้ำมันเครื่องกำเนิดไฟฟ้า
+                {breadcrumbModuleLabel}
               </span>
               <span className="text-slate-300 dark:text-slate-600 hidden sm:inline" aria-hidden="true">
                 /
               </span>
               <span className="font-semibold text-slate-900 dark:text-slate-100 truncate">
-                {currentNav.breadcrumb}
+                {breadcrumbPageLabel}
               </span>
             </div>
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
-            {activeView !== 'inspect' && system.permissions.canInspect && (
+          <div className="flex items-center gap-2 shrink-0">
+            {activeModule === 'electrical' && elecTab !== 'roster' && (
               <button
                 type="button"
-                onClick={() => handleStartInspection()}
+                onClick={() => setElecTab('roster')}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+              >
+                <CalendarDays className="w-3.5 h-3.5" />
+                เปิดตารางเวร
+              </button>
+            )}
+            {showTopInspectCta && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (activeModule === 'extinguishers') {
+                    setExtTab('inspect');
+                  } else if (activeModule === 'electrical') {
+                    setElecTab('report');
+                  } else if (activeModule === 'firepumps') {
+                    setFpTab('inspect');
+                  } else {
+                    handleStartInspection();
+                  }
+                }}
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg btn-accent transition-colors whitespace-nowrap shrink-0"
               >
                 <ClipboardCheck className="w-3.5 h-3.5" />
-                บันทึกตรวจเช็ก
+                {activeModule === 'extinguishers'
+                  ? 'บันทึกตรวจถังดับเพลิง'
+                  : activeModule === 'electrical'
+                  ? 'เขียนรายงานช่างเวร'
+                  : activeModule === 'firepumps'
+                  ? 'บันทึกตรวจ Fire Pump'
+                  : 'บันทึกตรวจเช็ก'}
               </button>
             )}
           </div>
@@ -445,95 +773,226 @@ export default function App() {
               <div className="h-24 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl animate-pulse" />
               <div className="h-72 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl animate-pulse" />
             </div>
-          ) : activeView === 'dashboard' ? (
-            <DashboardView
-              generators={system.generators}
-              inspectionsCount={system.inspections.length}
-              settings={system.settings}
+          ) : activeModule === 'extinguishers' && canAccessExtinguishers ? (
+            <ExtinguisherModuleView
+              activeTab={extTab}
+              onChangeTab={setExtTab}
+              extinguishers={extinguisherSystem.extinguishers}
+              inspections={extinguisherSystem.inspections}
               permissions={system.permissions}
-              needsCloudSeed={system.needsCloudSeed}
-              missingHistoricalCount={system.missingHistoricalCount}
-              legacyInspectionsCount={system.legacyInspectionsCount}
-              actionBusy={system.actionBusy}
-              onSeedCloud={system.seedInitialGenerators}
-              onImportHistorical={system.importHistoricalInspections}
-              onReplaceWithHistorical={system.replaceAllWithHistoricalInspections}
-              onStartInspection={handleStartInspection}
-              onEditGenerator={handleEditGenerator}
-              onOpenRefill={handleOpenRefill}
-            />
-          ) : activeView === 'inspect' && system.permissions.canInspect ? (
-            <InspectionFormView
-              generators={system.generators}
-              settings={system.settings}
-              defaultGeneratorId={inspectTargetId}
-              defaultInspectorName={
-                system.staffProfile?.displayName || system.user.displayName || undefined
+              currentRole={system.currentRole}
+              assignedExtinguisherZones={system.staffProfile?.assignedExtinguisherZones}
+              defaultStaffName={staffDisplayName}
+              needsCloudSeed={extinguisherSystem.needsCloudSeed}
+              actionBusy={extinguisherSystem.actionBusy}
+              onOpenPermissions={() => setActiveModule('permissions')}
+              onSeedCloud={extinguisherSystem.seedInitialExtinguishers}
+              onAddExtinguisher={extinguisherSystem.addExtinguisher}
+              onUpdateExtinguisher={extinguisherSystem.updateExtinguisher}
+              onDeleteExtinguisher={extinguisherSystem.deleteExtinguisher}
+              onSubmitInspection={extinguisherSystem.submitExtinguisherInspection}
+              onAcknowledgeInspection={
+                extinguisherSystem.acknowledgeExtinguisherInspection
               }
-              actionBusy={system.actionBusy}
-              onSubmit={system.submitInspection}
-              onCancel={() => setActiveView('dashboard')}
+              onDeleteInspection={extinguisherSystem.deleteExtinguisherInspection}
             />
-          ) : activeView === 'registry' ? (
-            <RegistryView
+          ) : activeModule === 'buildings' ? (
+            <BuildingRegistryView
+              buildings={buildingSystem.buildings}
               generators={system.generators}
+              extinguishers={extinguisherSystem.extinguishers}
+              firePumps={firePumpSystem.firePumps}
+              permissions={system.permissions}
+              needsCloudSeed={buildingSystem.needsCloudSeed}
+              actionBusy={buildingSystem.actionBusy}
+              onSeedCloud={buildingSystem.seedInitialBuildings}
+              onAddBuilding={buildingSystem.addBuilding}
+              onUpdateBuilding={buildingSystem.updateBuilding}
+              onDeleteBuilding={buildingSystem.deleteBuilding}
+              onAddFloor={buildingSystem.addFloor}
+              onRenameFloor={buildingSystem.renameFloor}
+              onRemoveFloor={buildingSystem.removeFloor}
+              onAddDepartment={buildingSystem.addDepartment}
+              onRenameDepartment={buildingSystem.renameDepartment}
+              onRemoveDepartment={buildingSystem.removeDepartment}
+            />
+          ) : activeModule === 'display' ? (
+            <DisplaySettingsView
+              settings={display.settings}
+              resolvedColorMode={display.resolvedColorMode}
+              onUpdateSettings={display.updateSettings}
+              onUpdateAppearance={display.updateAppearance}
+              onApplyPreset={display.applyPreset}
+              onResetSettings={display.resetSettings}
+              showToast={system.showToast}
+            />
+          ) : activeModule === 'electrical' && canAccessElectrical ? (
+            <ElectricalDutyModuleView
+              activeTab={elecTab}
+              onChangeTab={setElecTab}
+              shifts={electricalDutySystem.shifts}
+              reports={electricalDutySystem.reports}
               permissions={system.permissions}
               defaultStaffName={staffDisplayName}
-              initialEditGeneratorId={editTargetId}
-              initialRefillGeneratorId={refillTargetId}
-              actionBusy={system.actionBusy}
-              onClearInitialModals={handleClearRegistryModals}
-              onUpdateSpec={system.updateGeneratorSpec}
-              onRecordRefill={system.recordRefill}
-              onStartInspection={handleStartInspection}
+              privacyMode={display.settings.privacyMode}
+              needsCloudSeed={electricalDutySystem.needsCloudSeed}
+              actionBusy={electricalDutySystem.actionBusy}
+              onSeedCloud={electricalDutySystem.seedStarterRoster}
+              onUpsertShift={electricalDutySystem.upsertShiftEntry}
+              onDeleteShift={electricalDutySystem.deleteShiftEntry}
+              onSubmitReport={electricalDutySystem.submitShiftReport}
+              onAcknowledgeReport={electricalDutySystem.acknowledgeShiftReport}
+              onDeleteReport={electricalDutySystem.deleteShiftReport}
             />
-          ) : activeView === 'history' ? (
-            <HistoryView
-              generators={system.generators}
-              inspections={system.inspections}
-              photoCache={system.photoCache}
-              settings={system.settings}
-              defaultSupervisorName={staffDisplayName}
-              canAcknowledge={system.permissions.canAcknowledge}
-              canInspect={system.permissions.canInspect}
-              canDelete={system.permissions.canDeleteInspections}
-              actionBusy={system.actionBusy}
-              missingHistoricalCount={system.missingHistoricalCount}
-              legacyInspectionsCount={system.legacyInspectionsCount}
-              onImportHistorical={system.importHistoricalInspections}
-              onReplaceWithHistorical={system.replaceAllWithHistoricalInspections}
-              onImportTsvRecords={system.importInspectionsBatch}
-              onDeleteInspection={system.deleteInspection}
-              onDeleteAllInspections={system.deleteAllInspections}
-              onLoadPhotos={system.loadInspectionPhotos}
-              onAcknowledge={system.acknowledgeInspection}
-              onStartNewInspection={(generatorId) => handleStartInspection(generatorId)}
+          ) : activeModule === 'firepumps' && canAccessFirePumps ? (
+            <FirePumpModuleView
+              activeTab={fpTab}
+              onChangeTab={setFpTab}
+              firePumps={firePumpSystem.firePumps}
+              inspections={firePumpSystem.inspections}
+              permissions={system.permissions}
+              defaultStaffName={staffDisplayName}
+              needsCloudSeed={firePumpSystem.needsCloudSeed}
+              actionBusy={firePumpSystem.actionBusy}
+              onSeedCloud={firePumpSystem.seedInitialFirePumps}
+              onAddFirePump={firePumpSystem.addFirePump}
+              onUpdateFirePump={firePumpSystem.updateFirePump}
+              onDeleteFirePump={firePumpSystem.deleteFirePump}
+              onSubmitInspection={firePumpSystem.submitFirePumpInspection}
+              onAcknowledgeInspection={
+                firePumpSystem.acknowledgeFirePumpInspection
+              }
+              onDeleteInspection={firePumpSystem.deleteFirePumpInspection}
             />
-          ) : activeView === 'permissions' && system.staffProfile ? (
+          ) : (activeModule === 'permissions' || !canAccessGenerators) && system.staffProfile ? (
             <UsersPermissionsView
               currentUid={system.user.uid}
               currentProfile={system.staffProfile}
               currentRole={system.currentRole}
+              allowedModules={system.allowedModules}
               isAdmin={system.isAdmin}
+              privacyMode={display.settings.privacyMode}
               staffList={system.staffList}
               roleInvites={system.roleInvites}
+              extinguishers={extinguisherSystem.extinguishers}
+              buildings={buildingSystem.buildings}
               actionBusy={system.actionBusy}
               onUpdateOwnProfile={system.updateOwnProfile}
               onUpdateStaffRoleAndStatus={system.updateStaffRoleAndStatus}
+              onUpdateStaffExtinguisherZones={system.updateStaffExtinguisherZones}
+              onUpdateStaffAllowedModules={system.updateStaffAllowedModules}
               onUpsertRoleInvite={system.upsertRoleInvite}
               onDeleteRoleInvite={system.deleteRoleInvite}
             />
           ) : (
-            <ReportsAndSheetsView
-              generators={system.generators}
-              inspections={system.inspections}
-              refills={system.refills}
-              settings={system.settings}
-              theme={theme}
-              canEditSettings={system.permissions.canEditSettings}
-              actionBusy={system.actionBusy}
-              onSaveSettings={system.saveHospitalSettings}
-            />
+            <div className="space-y-6">
+              {/* Sub-navigation Bar inside Module 1 */}
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-1.5 flex items-center gap-1 overflow-x-auto no-print">
+                {visibleGenTabs.map((tab) => {
+                  const Icon = tab.icon;
+                  const active = genTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setGenTab(tab.id)}
+                      className={`inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 ${
+                        active
+                          ? 'btn-accent'
+                          : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100'
+                      }`}
+                    >
+                      <Icon className="w-3.5 h-3.5 shrink-0" />
+                      <span>{tab.label}</span>
+                      {tab.id === 'registry' && (
+                        <span className="font-mono-num opacity-80">
+                          ({system.generators.length})
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {genTab === 'dashboard' ? (
+                <DashboardView
+                  generators={system.generators}
+                  inspectionsCount={system.inspections.length}
+                  settings={system.settings}
+                  permissions={system.permissions}
+                  needsCloudSeed={system.needsCloudSeed}
+                  missingHistoricalCount={system.missingHistoricalCount}
+                  legacyInspectionsCount={system.legacyInspectionsCount}
+                  actionBusy={system.actionBusy}
+                  onSeedCloud={system.seedInitialGenerators}
+                  onImportHistorical={system.importHistoricalInspections}
+                  onReplaceWithHistorical={system.replaceAllWithHistoricalInspections}
+                  onStartInspection={handleStartInspection}
+                  onEditGenerator={handleEditGenerator}
+                  onOpenRefill={handleOpenRefill}
+                />
+              ) : genTab === 'inspect' && system.permissions.canInspect ? (
+                <InspectionFormView
+                  generators={system.generators}
+                  settings={system.settings}
+                  defaultGeneratorId={inspectTargetId}
+                  defaultInspectorName={
+                    system.staffProfile?.displayName || system.user.displayName || undefined
+                  }
+                  actionBusy={system.actionBusy}
+                  onSubmit={system.submitInspection}
+                  onCancel={() => setGenTab('dashboard')}
+                />
+              ) : genTab === 'registry' ? (
+                <RegistryView
+                  generators={system.generators}
+                  permissions={system.permissions}
+                  defaultStaffName={staffDisplayName}
+                  initialEditGeneratorId={editTargetId}
+                  initialRefillGeneratorId={refillTargetId}
+                  actionBusy={system.actionBusy}
+                  onClearInitialModals={handleClearRegistryModals}
+                  onAddGenerator={system.addGenerator}
+                  onDeleteGenerator={system.deleteGenerator}
+                  onUpdateSpec={system.updateGeneratorSpec}
+                  onRecordRefill={system.recordRefill}
+                  onStartInspection={handleStartInspection}
+                />
+              ) : genTab === 'history' ? (
+                <HistoryView
+                  generators={system.generators}
+                  inspections={system.inspections}
+                  photoCache={system.photoCache}
+                  settings={system.settings}
+                  defaultSupervisorName={staffDisplayName}
+                  canAcknowledge={system.permissions.canAcknowledge}
+                  canInspect={system.permissions.canInspect}
+                  canDelete={system.permissions.canDeleteInspections}
+                  actionBusy={system.actionBusy}
+                  missingHistoricalCount={system.missingHistoricalCount}
+                  legacyInspectionsCount={system.legacyInspectionsCount}
+                  onImportHistorical={system.importHistoricalInspections}
+                  onReplaceWithHistorical={system.replaceAllWithHistoricalInspections}
+                  onImportTsvRecords={system.importInspectionsBatch}
+                  onDeleteInspection={system.deleteInspection}
+                  onDeleteAllInspections={system.deleteAllInspections}
+                  onLoadPhotos={system.loadInspectionPhotos}
+                  onAcknowledge={system.acknowledgeInspection}
+                  onStartNewInspection={(generatorId) => handleStartInspection(generatorId)}
+                />
+              ) : (
+                <ReportsAndSheetsView
+                  generators={system.generators}
+                  inspections={system.inspections}
+                  refills={system.refills}
+                  settings={system.settings}
+                  theme={theme}
+                  canEditSettings={system.permissions.canEditSettings}
+                  actionBusy={system.actionBusy}
+                  onSaveSettings={system.saveHospitalSettings}
+                />
+              )}
+            </div>
           )}
         </main>
       </div>

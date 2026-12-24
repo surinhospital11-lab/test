@@ -29,6 +29,7 @@ import {
   WaterContaminationStatus,
 } from '../types/generator';
 import { compressInspectionImage } from '../utils/imageCompression';
+import { compareByUnitAndCode } from '../utils/naturalSort';
 
 interface InspectionFormViewProps {
   generators: Generator[];
@@ -443,14 +444,14 @@ export const InspectionFormView: React.FC<InspectionFormViewProps> = ({
 
             <div className="md:col-span-2">
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                เลือกเครื่องกำเนิดไฟฟ้า (เครื่องที่ 1–10) *
+                เลือกเครื่องกำเนิดไฟฟ้า (เครื่องที่ 1–{generators.length}) *
               </label>
               <select
                 value={generatorId}
                 onChange={(e) => setGeneratorId(e.target.value)}
                 className={inputClass}
               >
-                {generators.map((g) => (
+                {[...generators].sort(compareByUnitAndCode).map((g) => (
                   <option key={g.id} value={g.id}>
                     {g.name}: {g.brand} {g.powerRating} ({g.building}) — ถังบรรจุ{' '}
                     {g.tankCapacityLiters.toLocaleString()} ลิตร
